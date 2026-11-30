@@ -3,6 +3,8 @@ services:
     name: ghostqa
     runtime: node
     plan: free
+    branch: main
+    autoDeploy: true
     rootDir: video
     buildCommand: npm install --include=dev && npm run build
     startCommand: npm start

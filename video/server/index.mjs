@@ -59,7 +59,7 @@ const sendError = (res, error) => {
 }
 
 app.get('/api/health', (req, res) =>
-  res.json({ok: true, keyConfigured: hasKey, model: MODEL, maxUploadMb: MAX_MB})
+  res.json({ok: true, keyConfigured: hasKey, model: MODEL, maxUploadMb: MAX_MB, version: (process.env.RENDER_GIT_COMMIT || 'local').slice(0, 7)})
 )
 
 const upload = multer({
