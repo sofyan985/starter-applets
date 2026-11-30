@@ -261,11 +261,14 @@ export default function App() {
 
       {!vidUrl && (
         <section className="hero">
+          <div className="mesh" aria-hidden="true"><i /><i /><i /><i /></div>
+          <div className="floorWrap" aria-hidden="true"><div className="floor" /></div>
           <div className="gridBg" aria-hidden="true" />
+          <span className="pillTag"><span className="pulse" /> Gemini-powered QA · now in beta</span>
           <h1 className="heroTitle">
             From screen recording
             <br />
-            to automated tests
+            <span className="shine">to automated tests</span>
           </h1>
           <p className="heroSub">
             Gemini watches your app's screen recordings like a senior QA engineer: it finds
@@ -282,6 +285,18 @@ export default function App() {
             <a className="textLink" href="#how">How it works</a>
           </div>
 
+          <div
+            className="stage"
+            onMouseMove={e => {
+              const r = e.currentTarget.getBoundingClientRect()
+              e.currentTarget.style.setProperty('--rx', `${((e.clientY - r.top) / r.height - 0.5) * -8}deg`)
+              e.currentTarget.style.setProperty('--ry', `${((e.clientX - r.left) / r.width - 0.5) * 10}deg`)
+            }}
+            onMouseLeave={e => {
+              e.currentTarget.style.setProperty('--rx', '14deg')
+              e.currentTarget.style.setProperty('--ry', '0deg')
+            }}
+          >
           <div className="preview" aria-label="Product illustration">
             <div className="previewGlow" aria-hidden="true" />
             <div className="crumbs">
@@ -303,7 +318,7 @@ export default function App() {
                   ['📊', 'Dashboard', 'Risk indicator', 'Ready'],
                   ['🔁', 'Retest', 'After the fix', 'Next']
                 ].map(([icon, name, sub, status], i) => (
-                  <div key={name} className={c('node', {hot: i === 1})}>
+                  <div key={name} className={c('node', 'n' + i)} style={{'--i': i}}>
                     <span className="nodeIcon">{icon}</span>
                     <div className="nodeText">
                       <b>{name}</b>
@@ -320,17 +335,18 @@ export default function App() {
                   <span>ghostqa · analyze checkout-flow.mp4</span>
                   <span className="status ok">✓ Done</span>
                 </div>
-                <div className="termBody">
-                  <div className="dim">==&gt; Uploading recording...</div>
-                  <div>==&gt; Gemini processing video</div>
-                  <div>==&gt; Analyzing frames and timeline</div>
-                  <div>==&gt; [0:07] HIGH  Unhandled JS error on submit</div>
-                  <div>==&gt; [0:02] MED   Missing form validation</div>
-                  <div>==&gt; Generating Playwright test</div>
-                  <div className="okText">==&gt; Report ready ✓</div>
+                <div className="termBody typing">
+                  <div style={{'--d': 1}} className="dim">==&gt; Uploading recording...</div>
+                  <div style={{'--d': 2}}>==&gt; Gemini processing video</div>
+                  <div style={{'--d': 3}}>==&gt; Analyzing frames and timeline</div>
+                  <div style={{'--d': 4}}>==&gt; [0:07] HIGH  Unhandled JS error on submit</div>
+                  <div style={{'--d': 5}}>==&gt; [0:02] MED   Missing form validation</div>
+                  <div style={{'--d': 6}}>==&gt; Generating Playwright test</div>
+                  <div style={{'--d': 7}} className="okText">==&gt; Report ready ✓</div>
                 </div>
               </div>
             </div>
+          </div>
           </div>
         </section>
       )}

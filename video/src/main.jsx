@@ -15,6 +15,7 @@
 import {createRoot} from 'react-dom/client'
 import App from './App.jsx'
 import './styles/studio.scss'
+import './styles/hero3d.scss'
 
 
 

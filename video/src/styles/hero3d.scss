@@ -1,0 +1,140 @@
+// 3D animated hero + startup-grade pipeline section.
+// Palette: electric blue / cyan for product, signal orange for bugs, lime for success.
+:root {
+  --e1: #3b82f6;
+  --e2: #22d3ee;
+  --sig: #ff7a1a;
+  --lime: #a3e635;
+}
+
+.hero { overflow: visible; isolation: isolate; padding-top: 72px; }
+
+// Animated gradient mesh
+.mesh {
+  position: absolute; inset: -80px -28px auto; height: 760px; z-index: -3; pointer-events: none;
+  filter: blur(80px) saturate(140%); opacity: 0.6;
+  i { position: absolute; border-radius: 50%; mix-blend-mode: screen; animation: orbit 18s ease-in-out infinite alternate; }
+  i:nth-child(1) { width: 560px; height: 460px; left: 48%; top: -40px; background: var(--e1); }
+  i:nth-child(2) { width: 420px; height: 380px; left: 68%; top: 120px; background: var(--e2); animation-delay: -6s; animation-duration: 22s; }
+  i:nth-child(3) { width: 300px; height: 260px; left: 30%; top: 260px; background: var(--sig); opacity: 0.55; animation-delay: -11s; }
+  i:nth-child(4) { width: 380px; height: 320px; left: 82%; top: 380px; background: #6366f1; opacity: 0.6; animation-delay: -3s; }
+}
+@keyframes orbit {
+  0% { transform: translate(0, 0) scale(1); }
+  50% { transform: translate(-80px, 40px) scale(1.15); }
+  100% { transform: translate(40px, -30px) scale(0.92); }
+}
+
+// Perspective grid floor moving toward the viewer
+.floorWrap {
+  position: absolute; left: -28px; right: -28px; top: 340px; height: 520px; z-index: -2;
+  perspective: 500px; overflow: hidden; pointer-events: none;
+  mask-image: linear-gradient(to bottom, transparent, #000 30%, #000 60%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 30%, #000 60%, transparent);
+}
+.floor {
+  position: absolute; inset: -100% -50% 0; transform: rotateX(72deg); transform-origin: 50% 100%;
+  background-image:
+    linear-gradient(rgba(34, 211, 238, 0.22) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(34, 211, 238, 0.22) 1px, transparent 1px);
+  background-size: 60px 60px;
+  animation: floorMove 3.5s linear infinite;
+}
+@keyframes floorMove { to { background-position: 0 60px, 0 0; } }
+.gridBg { opacity: 0.5; }
+
+.pillTag {
+  display: inline-flex; align-items: center; gap: 10px; margin-bottom: 26px;
+  font: 500 13px var(--mono); color: #cfe9ff; padding: 7px 14px; border-radius: 999px;
+  background: rgba(59, 130, 246, 0.1); border: 1px solid rgba(59, 130, 246, 0.35);
+}
+.pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 0 0 rgba(163, 230, 53, 0.7); animation: pulse 1.8s infinite; }
+@keyframes pulse { 70% { box-shadow: 0 0 0 10px rgba(163, 230, 53, 0); } 100% { box-shadow: 0 0 0 0 rgba(163, 230, 53, 0); } }
+
+.heroTitle { text-shadow: 0 10px 60px rgba(59, 130, 246, 0.25); }
+.shine {
+  background: linear-gradient(100deg, #fff 0%, #fff 35%, var(--e2) 50%, #fff 65%, #fff 100%);
+  background-size: 250% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: shine 5s ease-in-out infinite;
+}
+@keyframes shine { 0% { background-position: 100% 0; } 60%, 100% { background-position: 0% 0; } }
+
+.btn.solid.big { box-shadow: 0 0 0 1px rgba(255,255,255,0.2), 0 10px 40px rgba(59, 130, 246, 0.35); }
+
+// 3D stage
+.stage {
+  --rx: 14deg; --ry: 0deg;
+  perspective: 1800px; margin-top: 10px;
+}
+.stage .preview {
+  transform: rotateX(var(--rx)) rotateY(var(--ry)) translateZ(0);
+  transform-origin: 50% 0;
+  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+  background: linear-gradient(180deg, rgba(14, 18, 28, 0.92), rgba(8, 9, 13, 0.96));
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.04) inset,
+    0 50px 120px -20px rgba(34, 211, 238, 0.25),
+    0 30px 80px rgba(0, 0, 0, 0.7);
+  animation: rise 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes rise { from { opacity: 0; transform: rotateX(28deg) translateY(60px); } }
+.previewGlow {
+  background:
+    radial-gradient(55% 70% at 25% 100%, rgba(59, 130, 246, 0.6), transparent 70%),
+    radial-gradient(45% 60% at 75% 100%, rgba(34, 211, 238, 0.45), transparent 70%),
+    radial-gradient(30% 40% at 55% 100%, rgba(255, 122, 26, 0.35), transparent 70%);
+}
+// Scan beam sweeping across the panel
+.preview::after {
+  content: ''; position: absolute; top: 0; bottom: 0; width: 160px; left: -200px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(34, 211, 238, 0.12), transparent);
+  animation: scan 4.5s ease-in-out infinite;
+}
+@keyframes scan { 60%, 100% { left: 110%; } }
+
+// Pipeline nodes
+.nodes { position: relative; }
+.node {
+  position: relative; overflow: hidden;
+  background: rgba(16, 19, 28, 0.92); border-color: rgba(255, 255, 255, 0.08);
+  animation: nodeIn 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both, nodeGlow 9s ease-in-out infinite;
+  animation-delay: calc(var(--i) * 0.08s + 0.3s), calc(var(--i) * 1s);
+  transition: transform 0.2s, border-color 0.2s;
+  &:hover { transform: translateY(-3px); border-color: rgba(34, 211, 238, 0.6); }
+}
+@keyframes nodeIn { from { opacity: 0; transform: translateY(14px) scale(0.97); } }
+@keyframes nodeGlow {
+  0%, 8% { border-color: rgba(34, 211, 238, 0.9); box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.4), 0 0 24px rgba(34, 211, 238, 0.25); }
+  14%, 100% { border-color: rgba(255, 255, 255, 0.08); box-shadow: none; }
+}
+.nodeIcon {
+  width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; flex: none; opacity: 1;
+  font-size: 15px; background: linear-gradient(135deg, rgba(59,130,246,0.35), rgba(34,211,238,0.15));
+  border: 1px solid rgba(59, 130, 246, 0.4);
+}
+.node.n3 .nodeIcon { background: linear-gradient(135deg, rgba(255,122,26,0.4), rgba(255,122,26,0.1)); border-color: rgba(255,122,26,0.5); }
+.node.n5 .nodeIcon, .node.n6 .nodeIcon { background: linear-gradient(135deg, rgba(163,230,53,0.35), rgba(163,230,53,0.08)); border-color: rgba(163,230,53,0.45); }
+.node .status.ok { color: var(--lime); background: rgba(163, 230, 53, 0.1); }
+
+// Terminal typing effect
+.preview .term { background: rgba(5, 7, 11, 0.95); border-color: rgba(59, 130, 246, 0.3); box-shadow: 0 0 40px rgba(59, 130, 246, 0.12); }
+.typing > div {
+  opacity: 0; animation: line 9s steps(1) infinite;
+  animation-delay: calc(var(--d) * 0.7s);
+}
+@keyframes line { 0% { opacity: 0; } 2%, 88% { opacity: 1; } 100% { opacity: 0; } }
+.typing .okText { color: var(--lime); }
+
+@media (prefers-reduced-motion: reduce) {
+  .typing > div { opacity: 1; }
+  .stage .preview { transform: none; }
+}
+@media (max-width: 900px) {
+  .stage { --rx: 0deg; }
+  .floorWrap { top: 420px; }
+}
+
+.app { overflow-x: clip; }
+html { overflow-x: hidden; }
