@@ -130,6 +130,15 @@ export default function App() {
     setStage(null)
   }
 
+  const loadSample = async () => {
+    try {
+      const blob = await (await fetch('/sample-checkout.mp4')).blob()
+      pickFile(new File([blob], 'sample-checkout.mp4', {type: 'video/mp4'}))
+    } catch {
+      setError('Could not load the sample video.')
+    }
+  }
+
   const waitActive = async name => {
     for (let i = 0; i < 180; i++) {
       const {progress} = await api('/api/progress', {fileId: name})
@@ -234,18 +243,39 @@ export default function App() {
 
       {!vidUrl && (
         <section className="hero">
-          <h2>Upload a screen recording. Get timestamped bugs, reports and tests.</h2>
-          <p>
-            GhostQA uses Gemini's multimodal video understanding to watch your
-            app like a QA engineer: it flags visual and behavioral defects,
-            links each one to the exact moment in the video, writes a bug report,
-            and generates a Playwright or Cypress test.
+          <div className="aurora" aria-hidden="true"><span /><span /><span /></div>
+          <div className="gridBg" aria-hidden="true" />
+          <div className="ghostOrb" aria-hidden="true">👻</div>
+          <span className="eyebrow"><span className="spark">✦</span> Built on Gemini multimodal video understanding</span>
+          <h2 className="heroTitle">
+            Find the bugs hiding in your
+            <br />
+            <span className="gradText">screen recordings.</span>
+          </h2>
+          <p className="heroSub">
+            Drop in a recording of any web or mobile app. Gemini watches it like a senior
+            QA engineer and returns timestamped bugs, ready-to-file reports and
+            Playwright or Cypress tests.
           </p>
+          <div className="heroCtas">
+            <button className="btn primary big" onClick={() => inputRef.current.click()}>
+              ⬆ Upload a recording
+            </button>
+            <button className="btn ghost big" onClick={loadSample}>
+              ▶ Try the sample checkout video
+            </button>
+          </div>
+          <div className="capRow">
+            <span>🎥 Video understanding</span>
+            <span>⏱ Temporal reasoning</span>
+            <span>🧩 Structured JSON</span>
+            <span>⚡ Test code generation</span>
+          </div>
           <ol className="howItWorks" aria-label="How GhostQA works">
             <li><span className="stepNum">1</span><div><b>Upload</b><span>Screen recording of any web or mobile app</span></div></li>
-            <li><span className="stepNum">2</span><div><b>Gemini watches</b><span>Visual + temporal reasoning over every frame</span></div></li>
-            <li><span className="stepNum">3</span><div><b>Timestamped bugs</b><span>Severity, evidence, repro steps, fix</span></div></li>
-            <li><span className="stepNum">4</span><div><b>Automation tests</b><span>Playwright or Cypress, one click</span></div></li>
+            <li><span className="stepNum">2</span><div><b>Gemini watches</b><span>Visual and temporal reasoning over every frame</span></div></li>
+            <li><span className="stepNum">3</span><div><b>Timestamped bugs</b><span>Severity, evidence, repro steps, suggested fix</span></div></li>
+            <li><span className="stepNum">4</span><div><b>Automation tests</b><span>Playwright or Cypress in one click</span></div></li>
           </ol>
         </section>
       )}
@@ -309,7 +339,7 @@ export default function App() {
           ) : (
             <div className="dropInner">
               <div className="dropIcon">⬆</div>
-              <h3>Drag & drop a screen recording</h3>
+              <h3>Or drag & drop a screen recording here</h3>
               <p className="muted">MP4, MOV or WebM · up to {MAX_MB} MB</p>
               <button className="btn primary" onClick={() => inputRef.current.click()}>
                 Browse files

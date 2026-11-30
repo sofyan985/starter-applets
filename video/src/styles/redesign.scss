@@ -1,0 +1,144 @@
+// Bold redesign: premium SaaS landing + richer results surfaces.
+:root {
+  --bg: #07080b;
+  --panel: rgba(18, 20, 27, 0.78);
+  --panel2: rgba(28, 31, 41, 0.9);
+  --border: rgba(255, 255, 255, 0.08);
+  --g1: #5b8cff;
+  --g2: #a66bff;
+  --g3: #ff6bcb;
+}
+body { background: var(--bg); }
+
+// Glass sticky header
+.header {
+  position: sticky; top: 0; z-index: 20;
+  margin: 0 -24px 0; padding: 14px 24px;
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  background: rgba(7, 8, 11, 0.65);
+  border-bottom: 1px solid var(--border);
+}
+.logo {
+  background: radial-gradient(circle at 30% 30%, #6e8bff, #7a3cff 60%, #2b1660);
+  box-shadow: 0 0 24px rgba(122, 82, 209, 0.55);
+  border: none;
+}
+
+// Hero
+.hero {
+  position: relative; isolation: isolate;
+  max-width: none; margin: 0 -24px 28px; padding: 72px 24px 40px;
+  text-align: center; overflow: hidden;
+  display: flex; flex-direction: column; align-items: center;
+}
+.aurora {
+  position: absolute; inset: -20% -10% auto; height: 620px; z-index: -2; filter: blur(70px); opacity: 0.55;
+  span { position: absolute; border-radius: 50%; animation: drift 14s ease-in-out infinite alternate; }
+  span:nth-child(1) { width: 520px; height: 420px; left: 12%; top: 10%; background: var(--g1); }
+  span:nth-child(2) { width: 480px; height: 420px; right: 14%; top: 0; background: var(--g2); animation-delay: -4s; }
+  span:nth-child(3) { width: 380px; height: 300px; left: 42%; top: 38%; background: var(--g3); opacity: 0.55; animation-delay: -8s; }
+}
+@keyframes drift {
+  from { transform: translate(0, 0) scale(1); }
+  to { transform: translate(40px, 30px) scale(1.12); }
+}
+.gridBg {
+  position: absolute; inset: 0; z-index: -1;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse 70% 60% at 50% 30%, #000 40%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 70% 60% at 50% 30%, #000 40%, transparent 100%);
+}
+.ghostOrb {
+  width: 84px; height: 84px; border-radius: 24px; display: grid; place-items: center; font-size: 44px;
+  background: linear-gradient(145deg, rgba(255,255,255,0.14), rgba(255,255,255,0.02));
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 0 60px rgba(166, 107, 255, 0.55), inset 0 1px 0 rgba(255,255,255,0.25);
+  animation: float 4s ease-in-out infinite; margin-bottom: 22px;
+}
+@keyframes float { 50% { transform: translateY(-8px); } }
+.eyebrow {
+  display: inline-flex; gap: 8px; align-items: center;
+  padding: 6px 14px; border-radius: 999px; font-size: 13px; color: #d9defa;
+  background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.12);
+  margin-bottom: 20px;
+  .spark { color: var(--g2); }
+}
+.hero h2.heroTitle {
+  font-size: clamp(36px, 6vw, 68px); line-height: 1.04; font-weight: 800; letter-spacing: -0.035em;
+  margin-bottom: 18px; max-width: 980px;
+}
+.gradText {
+  background: linear-gradient(90deg, var(--g1), var(--g2) 50%, var(--g3));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.heroSub { max-width: 680px; font-size: 18px !important; line-height: 1.6; color: #a8afc0 !important; margin-bottom: 28px; }
+.heroCtas { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-bottom: 26px; }
+.btn.big { padding: 13px 22px; font-size: 15px; border-radius: 12px; font-weight: 600; }
+.btn.primary {
+  background: linear-gradient(135deg, var(--g1), var(--g2));
+  box-shadow: 0 8px 30px rgba(122, 82, 209, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+.btn.ghost {
+  background: rgba(255, 255, 255, 0.04); border-color: rgba(255, 255, 255, 0.16);
+  &:hover { background: rgba(255, 255, 255, 0.08); }
+}
+.capRow {
+  display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-bottom: 36px;
+  span {
+    font-size: 12.5px; color: #c4c9d6; padding: 6px 12px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.035); border: 1px solid var(--border);
+  }
+}
+.hero .howItWorks {
+  width: 100%; max-width: 1040px; text-align: left;
+  li {
+    background: linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0.015));
+    border-color: rgba(255,255,255,0.09); padding: 16px; border-radius: 14px;
+    backdrop-filter: blur(6px);
+  }
+  b { font-size: 14px; }
+}
+
+// Gradient-bordered surfaces
+.dropzone, .stat.score, .detail {
+  border: 1px solid transparent;
+  background:
+    linear-gradient(var(--bg), var(--bg)) padding-box,
+    linear-gradient(135deg, rgba(91,140,255,0.55), rgba(166,107,255,0.35) 50%, rgba(255,255,255,0.06)) border-box;
+}
+.dropzone {
+  border-style: solid; border-radius: 20px;
+  &.dragOver { box-shadow: 0 0 0 4px rgba(91, 140, 255, 0.25); }
+}
+.dropIcon {
+  background: linear-gradient(135deg, var(--g1), var(--g2)); border: none; color: #fff;
+  box-shadow: 0 0 30px rgba(122, 82, 209, 0.5);
+}
+.stat.score .value {
+  background: linear-gradient(90deg, var(--g1), var(--g2));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.stat { backdrop-filter: blur(8px); }
+.stats .stat .value { font-size: 34px; }
+.bugCard { background: var(--panel); backdrop-filter: blur(6px); }
+.bugCard.active { background: linear-gradient(90deg, rgba(91,140,255,0.12), rgba(166,107,255,0.05)); }
+.timeline { height: 26px; background: rgba(255,255,255,0.04); }
+.marker { height: 18px; box-shadow: 0 0 10px currentColor; }
+.code {
+  background: #05060a;
+  box-shadow: inset 0 0 0 1px rgba(91,140,255,0.15);
+}
+.footer { opacity: 0.7; }
+
+@media (max-width: 700px) {
+  .hero { padding-top: 48px; }
+  .heroSub { font-size: 16px !important; }
+}
+
+.app { padding-top: 0; }
+.header { margin-bottom: 0; }
+.hero + .dropzone, .stats { margin-top: 0; }
+.header + .dropzone, .header + .errorBox, .header + .stats { margin-top: 24px; }
