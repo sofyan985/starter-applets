@@ -35,29 +35,64 @@ export const FALLBACK_MODELS = (
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
 // Calls Gemini with retry + model fallback. Returns {result, model}.
-const generate = async (options, parts, timeout = 75000) => {
-  let lastError
-  for (const model of [MODEL, ...FALLBACK_MODELS]) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const result = await genAI
-          .getGenerativeModel({...options, model}, {timeout})
-          .generateContent(parts)
-        return {result, model}
-      } catch (error) {
-        lastError = error
-        // 503 = model overloaded: move to the next model immediately.
-        const transient = [429, 500].includes(error?.status)
-        if (!error?.status && attempt === 0) console.warn(error?.message)
-        console.warn(`Gemini ${model} failed (${error?.status}); ${transient ? 'retrying' : 'trying next model'}`)
-        if (error?.status === 401 || error?.status === 403) throw error
-        if (!transient) break
-        await sleep(1200)
-      }
-    }
-  }
-  throw lastError
+// Speed settings: low thinking is ~10x faster for this task with similar findings.
+const THINKING = process.env.GEMINI_THINKING_LEVEL || 'low' // 'low' | 'high' | 'off'
+const MEDIA_RES = process.env.GEMINI_MEDIA_RESOLUTION || 'MEDIA_RESOLUTION_MEDIUM'
+const HEDGE_MS = Number(process.env.GEMINI_HEDGE_MS) || 12000
+
+const rest = ({thinking, ...o}) => o
+const callModel = (options, parts, model, timeout) => {
+  const generationConfig = {...(options.generationConfig || {})}
+  const level = options.thinking || THINKING
+  if (level !== 'off') generationConfig.thinkingConfig = {thinkingLevel: level}
+  if (MEDIA_RES && parts.some(p => p.fileData)) generationConfig.mediaResolution = MEDIA_RES
+  return genAI
+    .getGenerativeModel({...rest(options), generationConfig, model}, {timeout})
+    .generateContent(parts)
+    .then(result => ({result, model}))
 }
+
+// Hedged requests: start the primary model; if it fails or is still running after
+// HEDGE_MS, start the next fallback in parallel. First success wins.
+const generate = (options, parts, timeout = 75000) =>
+  new Promise((resolve, reject) => {
+    const models = [MODEL, ...FALLBACK_MODELS]
+    let next = 0
+    let pending = 0
+    let done = false
+    let lastError
+    let timer
+    const launch = () => {
+      if (done || next >= models.length) {
+        if (!done && pending === 0) reject(lastError || new Error('All Gemini models failed.'))
+        return
+      }
+      const model = models[next++]
+      pending++
+      clearTimeout(timer)
+      timer = setTimeout(launch, HEDGE_MS)
+      callModel(options, parts, model, timeout).then(
+        r => {
+          if (done) return
+          done = true
+          clearTimeout(timer)
+          resolve(r)
+        },
+        error => {
+          pending--
+          lastError = error
+          console.warn(`Gemini ${model} failed (${error?.status ?? error?.message?.slice(0, 80)})`)
+          if (error?.status === 401 || error?.status === 403) {
+            done = true
+            clearTimeout(timer)
+            return reject(error)
+          }
+          if (!done) launch()
+        }
+      )
+    }
+    launch()
+  })
 
 const fileManager = new GoogleAIFileManager(key || 'missing')
 const genAI = new GoogleGenerativeAI(key || 'missing')
@@ -211,6 +246,7 @@ export const analyzeVideo = async file => {
   if (analysisCache.has(file.uri)) return analysisCache.get(file.uri)
   const {result, model} = await generate({
     systemInstruction: analysisInstruction,
+    thinking: process.env.GEMINI_ANALYSIS_THINKING || 'medium',
     generationConfig: {
       temperature: 0.2,
       responseMimeType: 'application/json',

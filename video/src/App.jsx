@@ -82,6 +82,7 @@ export default function App() {
   const [dragOver, setDragOver] = useState(false)
   const [toast, setToast] = useState(null)
   const [logs, setLogs] = useState([])
+  const preUpload = useRef(null)
   const [aspect, setAspect] = useState(16 / 9)
   const [askQ, setAskQ] = useState('')
   const [askLog, setAskLog] = useState([])
@@ -131,6 +132,10 @@ export default function App() {
     }
     setLocalFile(file)
     setVidUrl(URL.createObjectURL(file))
+    // Start uploading + Gemini processing immediately, before the user clicks Analyze.
+    const pre = uploadWithProgress(file, setUploadPct).then(u => waitActive(u.name))
+    pre.catch(() => {})
+    preUpload.current = {file, pre}
     setGeminiFile(null)
     setResult(null)
     setTests({})
@@ -167,6 +172,18 @@ export default function App() {
     t0.current = Date.now()
     try {
       let file = geminiFile
+      if (!file && preUpload.current?.file === localFile) {
+        setStage('uploading')
+        log('Upload started in background when the file was selected...')
+        try {
+          file = await preUpload.current.pre
+          log('Video already uploaded and processed by Gemini', 'ok')
+          setGeminiFile(file)
+        } catch {
+          log('Background upload failed, retrying...')
+          preUpload.current = null
+        }
+      }
       if (!file) {
         setStage('uploading')
         setUploadPct(0)
