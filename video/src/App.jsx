@@ -1,340 +1,598 @@
-// Copyright 2024 Google LLC
-
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-
-//     https://www.apache.org/licenses/LICENSE-2.0
-
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
-import {useRef, useState} from 'react'
+// GhostQA — built on Google's Gemini video starter applet (Apache-2.0).
+import {useEffect, useMemo, useRef, useState} from 'react'
 import c from 'classnames'
-import VideoPlayer from './VideoPlayer.jsx'
-import Chart from './Chart.jsx'
-import modes from './modes'
-import {timeToSecs} from './utils'
-import generateContent from './api'
-import functions from './functions'
+import {
+  bugToMarkdown,
+  copyText,
+  download,
+  formatTime,
+  riskScore,
+  SEVERITIES
+} from './utils'
 
-const chartModes = Object.keys(modes.Chart.subModes)
+const STAGES = [
+  {key: 'uploading', label: 'Uploading recording'},
+  {key: 'processing', label: 'Gemini File API processing'},
+  {key: 'analyzing', label: 'Gemini analyzing frames & timeline'},
+  {key: 'done', label: 'Findings ready'}
+]
+const MAX_MB = 200
+
+const api = async (path, body) => {
+  let resp
+  try {
+    resp = await fetch(path, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body)
+    })
+  } catch {
+    throw new Error('Network error: could not reach the GhostQA server.')
+  }
+  const data = await resp.json().catch(() => ({}))
+  if (!resp.ok || data.error)
+    throw new Error(
+      typeof data.error === 'string' ? data.error : `Request failed (${resp.status})`
+    )
+  return data
+}
+
+const uploadWithProgress = (file, onProgress) =>
+  new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    const form = new FormData()
+    form.set('video', file)
+    xhr.open('POST', '/api/upload')
+    xhr.upload.onprogress = e =>
+      e.lengthComputable && onProgress(Math.round((e.loaded / e.total) * 100))
+    xhr.onload = () => {
+      let data = {}
+      try {
+        data = JSON.parse(xhr.responseText)
+      } catch {}
+      if (xhr.status >= 400 || data.error)
+        reject(new Error(data.error || `Upload failed (${xhr.status})`))
+      else resolve(data.data)
+    }
+    xhr.onerror = () => reject(new Error('Upload failed: network error.'))
+    xhr.send(form)
+  })
 
 export default function App() {
+  const [health, setHealth] = useState(null)
+  const [localFile, setLocalFile] = useState(null)
   const [vidUrl, setVidUrl] = useState(null)
-  const [file, setFile] = useState(null)
-  const [timecodeList, setTimecodeList] = useState(null)
-  const [requestedTimecode, setRequestedTimecode] = useState(null)
-  const [selectedMode, setSelectedMode] = useState(Object.keys(modes)[0])
-  const [activeMode, setActiveMode] = useState()
-  const [isLoading, setIsLoading] = useState(false)
-  const [showSidebar, setShowSidebar] = useState(true)
-  const [isLoadingVideo, setIsLoadingVideo] = useState(false)
-  const [videoError, setVideoError] = useState(false)
-  const [customPrompt, setCustomPrompt] = useState('')
-  const [chartMode, setChartMode] = useState(chartModes[0])
-  const [chartPrompt, setChartPrompt] = useState('')
-  const [chartLabel, setChartLabel] = useState('')
-  const [theme] = useState(
-    window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-  )
-  const scrollRef = useRef()
-  const isCustomMode = selectedMode === 'Custom'
-  const isChartMode = selectedMode === 'Chart'
-  const isCustomChartMode = isChartMode && chartMode === 'Custom'
-  const hasSubMode = isCustomMode || isChartMode
+  const [geminiFile, setGeminiFile] = useState(null)
+  const [stage, setStage] = useState(null)
+  const [uploadPct, setUploadPct] = useState(0)
+  const [error, setError] = useState(null)
+  const [result, setResult] = useState(null)
+  const [selectedId, setSelectedId] = useState(null)
+  const [filter, setFilter] = useState('All')
+  const [duration, setDuration] = useState(0)
+  const [currentTime, setCurrentTime] = useState(0)
+  const [tests, setTests] = useState({})
+  const [framework, setFramework] = useState('playwright')
+  const [dragOver, setDragOver] = useState(false)
+  const [toast, setToast] = useState(null)
+  const videoRef = useRef()
+  const inputRef = useRef()
 
-  const setTimecodes = ({timecodes}) =>
-    setTimecodeList(
-      timecodes.map(t => ({...t, text: t.text.replaceAll("\\'", "'")}))
+  useEffect(() => {
+    fetch('/api/health')
+      .then(r => r.json())
+      .then(setHealth)
+      .catch(() => setHealth({ok: false}))
+  }, [])
+
+  const notify = msg => {
+    setToast(msg)
+    setTimeout(() => setToast(null), 1800)
+  }
+
+  const findings = result?.findings || []
+  const selected = findings.find(f => f.id === selectedId)
+  const visible =
+    filter === 'All' ? findings : findings.filter(f => f.severity === filter)
+  const counts = useMemo(() => {
+    const out = {Critical: 0, High: 0, Medium: 0, Low: 0}
+    findings.forEach(f => out[f.severity]++)
+    return out
+  }, [findings])
+  const categories = useMemo(() => {
+    const out = {}
+    findings.forEach(f => (out[f.category] = (out[f.category] || 0) + 1))
+    return Object.entries(out).sort((a, b) => b[1] - a[1])
+  }, [findings])
+  const score = riskScore(findings)
+
+  const pickFile = file => {
+    setError(null)
+    if (!file) return
+    if (!file.type.startsWith('video/')) {
+      setError(`"${file.name}" is not a video. Upload MP4, MOV or WebM.`)
+      return
+    }
+    if (file.size > MAX_MB * 1024 * 1024) {
+      setError(`File is ${(file.size / 1048576).toFixed(0)} MB; limit is ${MAX_MB} MB.`)
+      return
+    }
+    setLocalFile(file)
+    setVidUrl(URL.createObjectURL(file))
+    setGeminiFile(null)
+    setResult(null)
+    setTests({})
+    setSelectedId(null)
+    setStage(null)
+  }
+
+  const waitActive = async name => {
+    for (let i = 0; i < 180; i++) {
+      const {progress} = await api('/api/progress', {fileId: name})
+      if (progress.state === 'ACTIVE') return progress
+      if (progress.state === 'FAILED')
+        throw new Error('Gemini could not process this video file.')
+      await new Promise(r => setTimeout(r, 2000))
+    }
+    throw new Error('Timed out waiting for Gemini to process the video.')
+  }
+
+  const analyze = async () => {
+    setError(null)
+    try {
+      let file = geminiFile
+      if (!file) {
+        setStage('uploading')
+        setUploadPct(0)
+        const uploaded = await uploadWithProgress(localFile, setUploadPct)
+        setStage('processing')
+        file = await waitActive(uploaded.name)
+        setGeminiFile(file)
+      }
+      setStage('analyzing')
+      const data = await api('/api/analyze', {
+        file: {uri: file.uri, mimeType: file.mimeType}
+      })
+      setResult(data)
+      setSelectedId(data.findings[0]?.id || null)
+      setStage('done')
+    } catch (e) {
+      setError(e.message)
+      setStage(null)
+    }
+  }
+
+  const seek = f => {
+    setSelectedId(f.id)
+    if (f.timestamp_seconds != null && videoRef.current) {
+      videoRef.current.currentTime = f.timestamp_seconds
+      videoRef.current.pause()
+    }
+  }
+
+  const genTest = async bug => {
+    const key = bug.id + framework
+    setTests(t => ({...t, [key]: {loading: true}}))
+    try {
+      const data = await api('/api/generate-test', {
+        bug,
+        framework,
+        file: geminiFile ? {uri: geminiFile.uri, mimeType: geminiFile.mimeType} : null,
+        context: result?.application_summary
+      })
+      setTests(t => ({...t, [key]: data}))
+    } catch (e) {
+      setTests(t => ({...t, [key]: {error: e.message}}))
+    }
+  }
+
+  const exportJson = () =>
+    download(
+      'ghostqa-findings.json',
+      JSON.stringify({source: localFile?.name, ...result}, null, 2),
+      'application/json'
+    )
+  const exportAllMd = () =>
+    download(
+      'ghostqa-report.md',
+      `# GhostQA Report — ${localFile?.name || ''}\n\n${result.analysis_summary}\n\n` +
+        `AI-estimated risk indicator: ${score}/100 (not a certified quality metric)\n\n` +
+        findings.map(bugToMarkdown).join('\n\n---\n\n'),
+      'text/markdown'
     )
 
-  const onModeSelect = async mode => {
-    setActiveMode(mode)
-    setIsLoading(true)
-    setChartLabel(chartPrompt)
-
-    const resp = await generateContent({
-      text: isCustomMode
-        ? modes[mode].prompt(customPrompt)
-        : isChartMode
-        ? modes[mode].prompt(
-            isCustomChartMode ? chartPrompt : modes[mode].subModes[chartMode]
-          )
-        : modes[mode].prompt,
-      file,
-      functionDeclarations: functions({
-        set_timecodes: setTimecodes,
-        set_timecodes_with_objects: setTimecodes,
-        set_timecodes_with_numeric_values: ({timecodes}) =>
-          setTimecodeList(timecodes)
-      })
-    })
-
-    const call = resp.functionCalls()[0]
-
-    if (call) {
-      ;({
-        set_timecodes: setTimecodes,
-        set_timecodes_with_objects: setTimecodes,
-        set_timecodes_with_numeric_values: ({timecodes}) =>
-          setTimecodeList(timecodes)
-      })[call.name](call.args)
-    }
-
-    setIsLoading(false)
-    scrollRef.current.scrollTo({top: 0})
-  }
-
-  const uploadVideo = async e => {
-    e.preventDefault()
-    setIsLoadingVideo(true)
-    setVidUrl(URL.createObjectURL(e.dataTransfer.files[0]))
-
-    const formData = new FormData()
-    formData.set('video', e.dataTransfer.files[0])
-    const resp = await (
-      await fetch('/api/upload', {
-        method: 'POST',
-        body: formData
-      })
-    ).json()
-    setFile(resp.data)
-    checkProgress(resp.data.name)
-  }
-
-  const checkProgress = async fileId => {
-    const resp = await (
-      await fetch('/api/progress', {
-        method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({fileId})
-      })
-    ).json()
-
-    if (resp.progress.state === 'ACTIVE') {
-      setIsLoadingVideo(false)
-    } else if (resp.progress.state === 'FAILED') {
-      setVideoError(true)
-    } else {
-      setTimeout(() => checkProgress(fileId), 1000)
-    }
-  }
+  const busy = stage && stage !== 'done'
+  const test = selected && tests[selected.id + framework]
 
   return (
-    <main
-      className={theme}
-      onDrop={uploadVideo}
-      onDragOver={e => e.preventDefault()}
-      onDragEnter={() => {}}
-      onDragLeave={() => {}}
-    >
-      <section className="top">
-        {vidUrl && !isLoadingVideo && (
-          <>
-            <div className={c('modeSelector', {hide: !showSidebar})}>
-              {hasSubMode ? (
-                <>
-                  <div>
-                    {isCustomMode ? (
-                      <>
-                        <h2>Custom prompt:</h2>
-                        <textarea
-                          placeholder="Type a custom prompt..."
-                          value={customPrompt}
-                          onChange={e => setCustomPrompt(e.target.value)}
-                          onKeyDown={e => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault()
-                              onModeSelect(selectedMode)
-                            }
-                          }}
-                          rows="5"
-                        />
-                      </>
-                    ) : (
-                      <>
-                        <h2>Chart this video by:</h2>
+    <div className="app">
+      <header className="header">
+        <div className="brand">
+          <div className="logo">👻</div>
+          <div>
+            <h1>GhostQA</h1>
+            <p>From Screen Recording to Automated Testing.</p>
+          </div>
+        </div>
+        <div className="headerRight">
+          <span className="pill gemini">
+            <span className="spark">✦</span> Powered by Gemini
+            {health?.model ? ` · ${health.model}` : ''}
+          </span>
+          {health && !health.keyConfigured && (
+            <span className="pill danger">Server API key missing</span>
+          )}
+        </div>
+      </header>
 
-                        <div className="modeList">
-                          {chartModes.map(mode => (
-                            <button
-                              key={mode}
-                              className={c('button', {
-                                active: mode === chartMode
-                              })}
-                              onClick={() => setChartMode(mode)}
-                            >
-                              {mode}
-                            </button>
-                          ))}
-                        </div>
-                        <textarea
-                          className={c({active: isCustomChartMode})}
-                          placeholder="Or type a custom prompt..."
-                          value={chartPrompt}
-                          onChange={e => setChartPrompt(e.target.value)}
-                          onKeyDown={e => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault()
-                              onModeSelect(selectedMode)
-                            }
-                          }}
-                          onFocus={() => setChartMode('Custom')}
-                          rows="2"
-                        />
-                      </>
-                    )}
-                    <button
-                      className="button generateButton"
-                      onClick={() => onModeSelect(selectedMode)}
-                      disabled={
-                        (isCustomMode && !customPrompt.trim()) ||
-                        (isChartMode &&
-                          isCustomChartMode &&
-                          !chartPrompt.trim())
-                      }
-                    >
-                      ▶️ Generate
-                    </button>
-                  </div>
-                  <div className="backButton">
-                    <button
-                      onClick={() => setSelectedMode(Object.keys(modes)[0])}
-                    >
-                      <span className="icon">chevron_left</span>
-                      Back
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div>
-                    <h2>Explore this video via:</h2>
-                    <div className="modeList">
-                      {Object.entries(modes).map(([mode, {emoji}]) => (
-                        <button
-                          key={mode}
-                          className={c('button', {
-                            active: mode === selectedMode
-                          })}
-                          onClick={() => setSelectedMode(mode)}
+      {!vidUrl && (
+        <section className="hero">
+          <h2>Upload a screen recording. Get timestamped bugs, reports and tests.</h2>
+          <p>
+            GhostQA uses Gemini's multimodal video understanding to watch your
+            app like a QA engineer: it flags visual and behavioral defects,
+            links each one to the exact moment in the video, writes a bug report,
+            and generates a Playwright or Cypress test.
+          </p>
+        </section>
+      )}
+
+      {!vidUrl || !result ? (
+        <section
+          className={c('dropzone', {dragOver, compact: vidUrl})}
+          onDragOver={e => {
+            e.preventDefault()
+            setDragOver(true)
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={e => {
+            e.preventDefault()
+            setDragOver(false)
+            if (!busy) pickFile(e.dataTransfer.files[0])
+          }}
+        >
+          {vidUrl ? (
+            <div className="preUpload">
+              <video src={vidUrl} controls className="previewVideo" />
+              <div className="preUploadSide">
+                <h3>{localFile.name}</h3>
+                <p className="muted">
+                  {(localFile.size / 1048576).toFixed(1)} MB · {localFile.type}
+                </p>
+                {busy ? (
+                  <ol className="stages">
+                    {STAGES.map((s, i) => {
+                      const idx = STAGES.findIndex(x => x.key === stage)
+                      return (
+                        <li
+                          key={s.key}
+                          className={c({done: i < idx, active: i === idx})}
                         >
-                          <span className="emoji">{emoji}</span> {mode}
-                        </button>
-                      ))}
+                          <span className="dot" />
+                          {s.label}
+                          {s.key === 'uploading' && i === idx && ` · ${uploadPct}%`}
+                        </li>
+                      )
+                    })}
+                  </ol>
+                ) : (
+                  <div className="row">
+                    <button className="btn primary" onClick={analyze}>
+                      ✦ Analyze Video
+                    </button>
+                    <button className="btn" onClick={() => inputRef.current.click()}>
+                      Choose another
+                    </button>
+                  </div>
+                )}
+                {busy && (
+                  <p className="muted small">
+                    Gemini is watching the full recording. This usually takes 20–90 seconds.
+                  </p>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="dropInner">
+              <div className="dropIcon">⬆</div>
+              <h3>Drag & drop a screen recording</h3>
+              <p className="muted">MP4, MOV or WebM · up to {MAX_MB} MB</p>
+              <button className="btn primary" onClick={() => inputRef.current.click()}>
+                Browse files
+              </button>
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      {error && (
+        <div className="errorBox">
+          <strong>Something went wrong.</strong> {error}
+          {localFile && (
+            <button className="btn small" onClick={analyze}>
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+
+      {result && (
+        <>
+          <section className="stats">
+            <div className="stat score">
+              <div className="label">Risk indicator</div>
+              <div className="value">{score}<span>/100</span></div>
+              <div className="hint">AI-estimated, not a certified quality metric</div>
+            </div>
+            <div className="stat">
+              <div className="label">Potential issues</div>
+              <div className="value">{findings.length}</div>
+            </div>
+            {SEVERITIES.map(s => (
+              <div key={s} className={c('stat', 'sev-' + s)}>
+                <div className="label">{s}</div>
+                <div className="value">{counts[s]}</div>
+              </div>
+            ))}
+          </section>
+
+          <section className="summary card">
+            <div>
+              <div className="label">Analysis summary</div>
+              <p>{result.analysis_summary}</p>
+              <p className="muted small">{result.application_summary}</p>
+            </div>
+            <div className="cats">
+              {categories.map(([k, v]) => (
+                <span key={k} className="chip">
+                  {k} <b>{v}</b>
+                </span>
+              ))}
+            </div>
+            <div className="row">
+              <button className="btn" onClick={exportJson}>Export JSON</button>
+              <button className="btn" onClick={exportAllMd}>Download full report</button>
+              <button className="btn" onClick={() => inputRef.current.click()}>
+                New recording
+              </button>
+            </div>
+          </section>
+
+          <section className="workspace">
+            <div className="left">
+              <div className="card videoCard">
+                <video
+                  ref={videoRef}
+                  src={vidUrl}
+                  controls
+                  onLoadedMetadata={e => setDuration(e.target.duration)}
+                  onTimeUpdate={e => setCurrentTime(e.target.currentTime)}
+                />
+                <div className="timeline">
+                  <div
+                    className="playhead"
+                    style={{left: `${(currentTime / (duration || 1)) * 100}%`}}
+                  />
+                  {findings
+                    .filter(f => f.timestamp_seconds != null)
+                    .map(f => (
+                      <button
+                        key={f.id}
+                        title={`${formatTime(f.timestamp_seconds)} · ${f.title}`}
+                        className={c('marker', 'sev-' + f.severity, {
+                          active: f.id === selectedId
+                        })}
+                        style={{
+                          left: `${Math.min(100, (f.timestamp_seconds / (duration || 1)) * 100)}%`
+                        }}
+                        onClick={() => seek(f)}
+                      />
+                    ))}
+                </div>
+              </div>
+
+              <div className="filters">
+                {['All', ...SEVERITIES].map(s => (
+                  <button
+                    key={s}
+                    className={c('chip', 'clickable', {active: filter === s})}
+                    onClick={() => setFilter(s)}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+
+              <div className="bugList">
+                {visible.length === 0 && (
+                  <div className="card muted">
+                    {findings.length === 0
+                      ? 'Gemini found no visible defects in this recording.'
+                      : 'No findings at this severity.'}
+                  </div>
+                )}
+                {visible.map(f => (
+                  <button
+                    key={f.id}
+                    className={c('bugCard', 'sev-' + f.severity, {
+                      active: f.id === selectedId
+                    })}
+                    onClick={() => seek(f)}
+                  >
+                    <div className="bugTop">
+                      <span className={c('sev', 'sev-' + f.severity)}>{f.severity}</span>
+                      <span className="time">
+                        {f.timestamp_seconds != null
+                          ? `${f.timestamp_precision === 'approximate' ? '~' : ''}${formatTime(f.timestamp_seconds)}`
+                          : 'time n/a'}
+                      </span>
+                    </div>
+                    <div className="bugTitle">{f.title}</div>
+                    <div className="bugMeta">
+                      {f.id} · {f.category} · {f.finding_type} ·{' '}
+                      {Math.round(f.confidence * 100)}% conf.
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="right">
+              {selected ? (
+                <div className="card detail">
+                  <div className="detailHead">
+                    <div>
+                      <div className="muted small">
+                        {selected.id} · {selected.category} ·{' '}
+                        <span className={'type-' + selected.finding_type}>
+                          {selected.finding_type}
+                        </span>
+                      </div>
+                      <h2>{selected.title}</h2>
+                    </div>
+                    <span className={c('sev', 'big', 'sev-' + selected.severity)}>
+                      {selected.severity}
+                    </span>
+                  </div>
+                  <div className="metaRow">
+                    <span>
+                      ⏱{' '}
+                      {selected.timestamp_seconds != null
+                        ? `${formatTime(selected.timestamp_seconds)} (${selected.timestamp_precision})`
+                        : 'Timestamp unavailable'}
+                    </span>
+                    <span>Confidence {Math.round(selected.confidence * 100)}%</span>
+                    {selected.page_or_screen && <span>📄 {selected.page_or_screen}</span>}
+                  </div>
+                  <p>{selected.description}</p>
+                  <div className="grid2">
+                    <div>
+                      <div className="label">Expected</div>
+                      <p>{selected.expected_behavior}</p>
+                    </div>
+                    <div>
+                      <div className="label">Actual</div>
+                      <p>{selected.observed_behavior}</p>
                     </div>
                   </div>
-                  <div>
+                  <div className="label">Video evidence</div>
+                  <p>{selected.evidence}</p>
+                  <div className="label">Steps to reproduce</div>
+                  <ol className="steps">
+                    {selected.reproduction_steps.map((s, i) => (
+                      <li key={i}>{s}</li>
+                    ))}
+                  </ol>
+                  <div className="label">Suggested fix</div>
+                  <p>{selected.suggested_fix}</p>
+                  <div className="row">
                     <button
-                      className="button generateButton"
-                      onClick={() => onModeSelect(selectedMode)}
+                      className="btn"
+                      onClick={() => copyText(bugToMarkdown(selected)).then(() => notify('Bug report copied'))}
                     >
-                      ▶️ Generate
+                      Copy report
+                    </button>
+                    <button
+                      className="btn"
+                      onClick={() =>
+                        copyText(selected.reproduction_steps.map((s, i) => `${i + 1}. ${s}`).join('\n')).then(() =>
+                          notify('Steps copied')
+                        )
+                      }
+                    >
+                      Copy steps
+                    </button>
+                    <button
+                      className="btn"
+                      onClick={() => download(`${selected.id}.md`, bugToMarkdown(selected), 'text/markdown')}
+                    >
+                      Download .md
                     </button>
                   </div>
-                </>
+
+                  <div className="automation">
+                    <div className="autoHead">
+                      <h3>⚡ Automation test</h3>
+                      <div className="seg">
+                        {['playwright', 'cypress'].map(fw => (
+                          <button
+                            key={fw}
+                            className={c({active: framework === fw})}
+                            onClick={() => setFramework(fw)}
+                          >
+                            {fw === 'playwright' ? 'Playwright' : 'Cypress'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {!test || test.error ? (
+                      <>
+                        {test?.error && <div className="errorBox inline">{test.error}</div>}
+                        <button className="btn primary" onClick={() => genTest(selected)}>
+                          ✦ Generate Automation Test
+                        </button>
+                      </>
+                    ) : test.loading ? (
+                      <div className="muted">Gemini is writing the test<span className="dots" /></div>
+                    ) : (
+                      <>
+                        {test.assumptions.length > 0 && (
+                          <div className="assumptions">
+                            <div className="label">Assumptions to review</div>
+                            <ul>
+                              {test.assumptions.map((a, i) => (
+                                <li key={i}>{a}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                        <div className="codeHead">
+                          <span>{test.filename}</span>
+                          <div className="row">
+                            <button className="btn small" onClick={() => copyText(test.code).then(() => notify('Code copied'))}>
+                              Copy
+                            </button>
+                            <button
+                              className="btn small"
+                              onClick={() => download(test.filename.endsWith('.js') ? test.filename : test.filename + '.js', test.code, 'text/javascript')}
+                            >
+                              Download .js
+                            </button>
+                            <button className="btn small" onClick={() => genTest(selected)}>
+                              Regenerate
+                            </button>
+                          </div>
+                        </div>
+                        <pre className="code"><code>{test.code}</code></pre>
+                        <p className="muted small">
+                          Generated by Gemini from the recording. Not yet executed against your app.
+                        </p>
+                      </>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="card muted">Select a finding to see its report.</div>
               )}
             </div>
-            <button
-              className="collapseButton"
-              onClick={() => setShowSidebar(!showSidebar)}
-            >
-              <span className="icon">
-                {showSidebar ? 'chevron_left' : 'chevron_right'}
-              </span>
-            </button>
-          </>
-        )}
+          </section>
+        </>
+      )}
 
-        <VideoPlayer
-          url={vidUrl}
-          requestedTimecode={requestedTimecode}
-          timecodeList={timecodeList}
-          jumpToTimecode={setRequestedTimecode}
-          isLoadingVideo={isLoadingVideo}
-          videoError={videoError}
-        />
-      </section>
-
-      <div className={c('tools', {inactive: !vidUrl})}>
-        <section
-          className={c('output', {['mode' + activeMode]: activeMode})}
-          ref={scrollRef}
-        >
-          {isLoading ? (
-            <div className="loading">
-              Waiting for model<span>...</span>
-            </div>
-          ) : timecodeList ? (
-            activeMode === 'Table' ? (
-              <table>
-                <thead>
-                  <tr>
-                    <th>Time</th>
-                    <th>Description</th>
-                    <th>Objects</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {timecodeList.map(({time, text, objects}, i) => (
-                    <tr
-                      key={i}
-                      role="button"
-                      onClick={() => setRequestedTimecode(timeToSecs(time))}
-                    >
-                      <td>
-                        <time>{time}</time>
-                      </td>
-                      <td>{text}</td>
-                      <td>{objects.join(', ')}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : activeMode === 'Chart' ? (
-              <Chart
-                data={timecodeList}
-                yLabel={chartLabel}
-                jumpToTimecode={setRequestedTimecode}
-              />
-            ) : modes[activeMode].isList ? (
-              <ul>
-                {timecodeList.map(({time, text}, i) => (
-                  <li key={i} className="outputItem">
-                    <button
-                      onClick={() => setRequestedTimecode(timeToSecs(time))}
-                    >
-                      <time>{time}</time>
-                      <p className="text">{text}</p>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              timecodeList.map(({time, text}, i) => (
-                <>
-                  <span
-                    key={i}
-                    className="sentence"
-                    role="button"
-                    onClick={() => setRequestedTimecode(timeToSecs(time))}
-                  >
-                    <time>{time}</time>
-                    <span>{text}</span>
-                  </span>{' '}
-                </>
-              ))
-            )
-          ) : null}
-        </section>
-      </div>
-    </main>
+      <input
+        ref={inputRef}
+        type="file"
+        accept="video/*"
+        hidden
+        onChange={e => {
+          pickFile(e.target.files[0])
+          e.target.value = ''
+        }}
+      />
+      <footer className="footer">
+        GhostQA · Findings are AI-generated from visual evidence and should be verified by a tester.
+      </footer>
+      {toast && <div className="toast">{toast}</div>}
+    </div>
   )
 }

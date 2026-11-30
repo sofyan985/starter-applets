@@ -1,13 +1,14 @@
 {
-  "name": "video-applet",
+  "name": "ghostqa",
   "license": "Apache-2.0",
   "private": true,
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "node --env-file=.env server/index.mjs",
+    "dev": "node --env-file-if-exists=.env server/index.mjs",
     "build": "vite build",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "start": "NODE_ENV=production node server/index.mjs"
   },
   "dependencies": {
     "@google/generative-ai": "^0.21.0",
@@ -33,5 +34,8 @@
     "sass": "^1.80.6",
     "vite": "^5.4.10",
     "vite-express": "^0.20.0"
+  },
+  "engines": {
+    "node": ">=20.12"
   }
 }

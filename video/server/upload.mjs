@@ -1,4 +1,6 @@
 // Copyright 2024 Google LLC
+// Modified for GhostQA (2026): server-side Gemini calls, structured QA
+// analysis and automation test generation.
 
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -12,12 +14,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import {GoogleGenerativeAI} from '@google/generative-ai'
+import {GoogleGenerativeAI, SchemaType} from '@google/generative-ai'
 import {GoogleAIFileManager} from '@google/generative-ai/server'
+import fs from 'node:fs/promises'
 
-const key = process.env.VITE_GEMINI_API_KEY
-const fileManager = new GoogleAIFileManager(key)
-const genAI = new GoogleGenerativeAI(key)
+// Server-only key. VITE_GEMINI_API_KEY is accepted as a legacy fallback so the
+// original applet's .env still works, but it is never sent to the browser.
+const key = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY
+export const hasKey = Boolean(key && key !== 'your_key_here')
+export const MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash'
+
+const fileManager = new GoogleAIFileManager(key || 'missing')
+const genAI = new GoogleGenerativeAI(key || 'missing')
 
 export const uploadVideo = async file => {
   try {
@@ -26,42 +34,279 @@ export const uploadVideo = async file => {
       mimeType: file.mimetype
     })
     return uploadResult.file
-  } catch (error) {
-    console.error(error)
-    throw error
+  } finally {
+    fs.unlink(file.path).catch(() => {})
   }
 }
 
-export const checkProgress = async fileId => {
-  try {
-    const result = await fileManager.getFile(fileId)
-    return result
-  } catch (error) {
-    console.error(error)
-    return {error}
-  }
-}
+export const checkProgress = async fileId => fileManager.getFile(fileId)
 
+// Original applet endpoint, kept for compatibility.
 export const promptVideo = async (uploadResult, prompt, model) => {
-  try {
-    const req = [
-      {text: prompt},
-      {
-        fileData: {
-          mimeType: uploadResult.mimeType,
-          fileUri: uploadResult.uri
-        }
-      }
-    ]
-    const result = await genAI.getGenerativeModel({model}).generateContent(req)
-
-    return {
-      text: result.response.text(),
-      candidates: result.response.candidates,
-      feedback: result.response.promptFeedback
-    }
-  } catch (error) {
-    console.error(error)
-    return {error}
+  const req = [
+    {text: prompt},
+    {fileData: {mimeType: uploadResult.mimeType, fileUri: uploadResult.uri}}
+  ]
+  const result = await genAI
+    .getGenerativeModel({model: model || MODEL})
+    .generateContent(req)
+  return {
+    text: result.response.text(),
+    candidates: result.response.candidates,
+    feedback: result.response.promptFeedback
   }
+}
+
+// ---------- GhostQA: structured bug analysis ----------
+
+const S = SchemaType
+const str = description => ({type: S.STRING, description})
+
+const findingSchema = {
+  type: S.OBJECT,
+  properties: {
+    title: str('Short, specific bug title'),
+    finding_type: {
+      type: S.STRING,
+      enum: ['observed', 'suspected', 'recommendation'],
+      description:
+        'observed = clearly visible defect; suspected = visual evidence suggests a problem but it cannot be confirmed; recommendation = usability improvement'
+    },
+    category: {
+      type: S.STRING,
+      enum: [
+        'UI/Visual',
+        'Layout',
+        'Navigation',
+        'Form Validation',
+        'Unresponsive Control',
+        'Error Message',
+        'Transition',
+        'Usability',
+        'Performance (visible)',
+        'Accessibility',
+        'Content'
+      ]
+    },
+    severity: {type: S.STRING, enum: ['Critical', 'High', 'Medium', 'Low']},
+    confidence: {
+      type: S.NUMBER,
+      description: 'Confidence 0.0 to 1.0 that this is a real defect'
+    },
+    timestamp_seconds: {
+      type: S.NUMBER,
+      description:
+        'Second in the video where the issue is best visible. Use -1 if it cannot be determined.'
+    },
+    timestamp_precision: {
+      type: S.STRING,
+      enum: ['exact', 'approximate', 'unavailable']
+    },
+    page_or_screen: str('Page, screen or URL visible in the recording, if any'),
+    description: str('What the problem is'),
+    expected_behavior: str('What a correct application would do'),
+    observed_behavior: str('What actually happens in the recording'),
+    evidence: str(
+      'The specific visual evidence in the video frames that supports this finding'
+    ),
+    reproduction_steps: {type: S.ARRAY, items: {type: S.STRING}},
+    suggested_fix: str('Concrete suggestion for developers')
+  },
+  required: [
+    'title',
+    'finding_type',
+    'category',
+    'severity',
+    'confidence',
+    'timestamp_seconds',
+    'timestamp_precision',
+    'description',
+    'expected_behavior',
+    'observed_behavior',
+    'evidence',
+    'reproduction_steps',
+    'suggested_fix'
+  ]
+}
+
+const analysisSchema = {
+  type: S.OBJECT,
+  properties: {
+    application_summary: str(
+      'What application/website is shown and what the user does in the recording'
+    ),
+    analysis_summary: str('2-4 sentence QA summary of the overall findings'),
+    video_duration_seconds: {type: S.NUMBER},
+    findings: {type: S.ARRAY, items: findingSchema}
+  },
+  required: ['application_summary', 'analysis_summary', 'findings']
+}
+
+const analysisInstruction = `You are GhostQA, a meticulous senior software QA engineer.
+You receive a screen recording of a website or application. Watch the whole video
+frame by frame and report potential defects visible in it:
+unexpected UI behavior, broken or missing visual elements, layout inconsistencies,
+navigation failures, form validation problems, buttons that appear unresponsive,
+error messages, unexpected page transitions and usability problems.
+
+Rules:
+- Only report what is supported by visual evidence in the video. Never claim hidden
+  backend errors or functional failures you cannot see. If evidence is indirect,
+  mark the finding as "suspected". Pure UX improvements are "recommendation".
+- timestamp_seconds must be the moment the issue is visible. If you are not sure of
+  the exact second, give your best estimate and mark precision "approximate". If you
+  cannot place it, use -1 and "unavailable". Never invent precision.
+- Confidence must reflect real uncertainty.
+- Reproduction steps must be concrete actions a tester could follow, based on what the
+  user does in the recording.
+- If the recording shows no problems, return an empty findings array. Do not pad.
+- Order findings by timestamp.`
+
+const analysisCache = new Map()
+
+export const analyzeVideo = async file => {
+  if (analysisCache.has(file.uri)) return analysisCache.get(file.uri)
+  const model = genAI.getGenerativeModel({
+    model: MODEL,
+    systemInstruction: analysisInstruction,
+    generationConfig: {
+      temperature: 0.2,
+      responseMimeType: 'application/json',
+      responseSchema: analysisSchema
+    }
+  })
+  const result = await model.generateContent([
+    {fileData: {mimeType: file.mimeType, fileUri: file.uri}},
+    {text: 'Analyze this screen recording and return the QA findings.'}
+  ])
+  const data = normalize(parseJson(result.response.text()))
+  data.model = MODEL
+  data.analyzed_at = new Date().toISOString()
+  analysisCache.set(file.uri, data)
+  return data
+}
+
+const parseJson = text => {
+  try {
+    return JSON.parse(text)
+  } catch {
+    const m = text.match(/\{[\s\S]*\}/)
+    if (m) return JSON.parse(m[0])
+    throw new Error('Gemini returned a response that is not valid JSON.')
+  }
+}
+
+const SEVERITIES = ['Critical', 'High', 'Medium', 'Low']
+const clamp01 = n => Math.max(0, Math.min(1, Number(n) || 0))
+
+const normalize = data => {
+  const findings = Array.isArray(data.findings) ? data.findings : []
+  return {
+    application_summary: data.application_summary || '',
+    analysis_summary: data.analysis_summary || '',
+    video_duration_seconds: Number(data.video_duration_seconds) || null,
+    findings: findings
+      .map((f, i) => {
+        const t = Number(f.timestamp_seconds)
+        const hasTime = Number.isFinite(t) && t >= 0
+        return {
+          id: `GQA-${String(i + 1).padStart(3, '0')}`,
+          title: f.title || 'Untitled issue',
+          finding_type: ['observed', 'suspected', 'recommendation'].includes(
+            f.finding_type
+          )
+            ? f.finding_type
+            : 'suspected',
+          category: f.category || 'Usability',
+          severity: SEVERITIES.includes(f.severity) ? f.severity : 'Low',
+          confidence: clamp01(f.confidence > 1 ? f.confidence / 100 : f.confidence),
+          timestamp_seconds: hasTime ? t : null,
+          timestamp_precision: hasTime
+            ? f.timestamp_precision === 'exact'
+              ? 'exact'
+              : 'approximate'
+            : 'unavailable',
+          page_or_screen: f.page_or_screen || '',
+          description: f.description || '',
+          expected_behavior: f.expected_behavior || '',
+          observed_behavior: f.observed_behavior || '',
+          evidence: f.evidence || '',
+          reproduction_steps: Array.isArray(f.reproduction_steps)
+            ? f.reproduction_steps.map(String)
+            : [],
+          suggested_fix: f.suggested_fix || ''
+        }
+      })
+      .sort(
+        (a, b) => (a.timestamp_seconds ?? 1e9) - (b.timestamp_seconds ?? 1e9)
+      )
+  }
+}
+
+// ---------- GhostQA: automation test generation ----------
+
+const testSchema = {
+  type: S.OBJECT,
+  properties: {
+    filename: str('Suggested filename ending in .js'),
+    assumptions: {
+      type: S.ARRAY,
+      items: {type: S.STRING},
+      description:
+        'Every assumption made (URLs, selectors, test data) that could not be inferred from the recording'
+    },
+    code: str('The complete, runnable test file')
+  },
+  required: ['filename', 'assumptions', 'code']
+}
+
+export const generateTest = async ({bug, framework, file, context}) => {
+  const fw = framework === 'cypress' ? 'Cypress' : 'Playwright (@playwright/test)'
+  const model = genAI.getGenerativeModel({
+    model: MODEL,
+    systemInstruction: `You are a senior SDET. Write a single ${fw} test file in JavaScript
+that reproduces the given bug and asserts the EXPECTED (correct) behavior, so the test fails
+while the bug exists and passes once fixed.
+Include: a describe/test description, a header comment with setup assumptions, navigation to
+the relevant page, the user interaction steps, expected assertions, and comments explaining
+each step. Prefer resilient selectors (role, label, text, data-testid). Where a URL or selector
+cannot be inferred from the recording, use a clearly named placeholder (e.g. BASE_URL env var,
+'[data-testid="TODO-submit"]') and list it in assumptions. Do not claim the test has been run.`,
+    generationConfig: {
+      temperature: 0.3,
+      responseMimeType: 'application/json',
+      responseSchema: testSchema
+    }
+  })
+  const parts = []
+  if (file?.uri) {
+    parts.push({fileData: {mimeType: file.mimeType, fileUri: file.uri}})
+  }
+  parts.push({
+    text: `Application context: ${context || 'unknown'}\n\nBug report:\n${JSON.stringify(
+      bug,
+      null,
+      2
+    )}\n\nUse the recording (if attached) to infer visible labels, button text and page structure.`
+  })
+  const result = await model.generateContent(parts)
+  const data = parseJson(result.response.text())
+  return {
+    framework: framework === 'cypress' ? 'cypress' : 'playwright',
+    filename: data.filename || `${bug.id || 'bug'}.spec.js`,
+    assumptions: Array.isArray(data.assumptions) ? data.assumptions : [],
+    code: data.code || ''
+  }
+}
+
+export const describeError = error => {
+  const msg = error?.message || String(error)
+  const status = error?.status
+  if (status === 429 || /429|quota|rate/i.test(msg))
+    return {status: 429, error: 'Gemini rate limit or quota reached. Wait a moment and retry.'}
+  if (status === 403 || /API key|PERMISSION_DENIED|API_KEY_INVALID/i.test(msg))
+    return {status: 401, error: 'Gemini rejected the API key. Check GEMINI_API_KEY on the server.'}
+  if (/not found|404/i.test(msg) && /model/i.test(msg))
+    return {status: 400, error: `Model "${MODEL}" is not available for this key. Set GEMINI_MODEL.`}
+  return {status: 500, error: msg}
 }
