@@ -14,8 +14,9 @@
 
 import {createRoot} from 'react-dom/client'
 import App from './App.jsx'
-import './styles/ghost.scss'
-import './styles/polish.scss'
-import './styles/redesign.scss'
+import './styles/studio.scss'
+
+
+
 
 createRoot(document.getElementById('root')).render(<App />)

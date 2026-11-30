@@ -79,6 +79,8 @@ export default function App() {
   const [framework, setFramework] = useState('playwright')
   const [dragOver, setDragOver] = useState(false)
   const [toast, setToast] = useState(null)
+  const [logs, setLogs] = useState([])
+  const t0 = useRef(0)
   const videoRef = useRef()
   const inputRef = useRef()
 
@@ -150,26 +152,38 @@ export default function App() {
     throw new Error('Timed out waiting for Gemini to process the video.')
   }
 
+  const log = (text, kind = '') =>
+    setLogs(l => [...l, {t: ((Date.now() - t0.current) / 1000).toFixed(1), text, kind}])
+
   const analyze = async () => {
     setError(null)
+    setLogs([])
+    t0.current = Date.now()
     try {
       let file = geminiFile
       if (!file) {
         setStage('uploading')
         setUploadPct(0)
+        log(`Uploading ${localFile.name} (${(localFile.size / 1048576).toFixed(1)} MB)...`)
         const uploaded = await uploadWithProgress(localFile, setUploadPct)
+        log('Upload complete', 'ok')
         setStage('processing')
+        log('Gemini File API processing video...')
         file = await waitActive(uploaded.name)
+        log('Video ready for analysis', 'ok')
         setGeminiFile(file)
       }
       setStage('analyzing')
+      log(`Analyzing frames and timeline with ${health?.model || 'Gemini'}...`)
       const data = await api('/api/analyze', {
         file: {uri: file.uri, mimeType: file.mimeType}
       })
+      log(`${data.findings.length} potential issue${data.findings.length === 1 ? '' : 's'} found`, 'ok')
       setResult(data)
       setSelectedId(data.findings[0]?.id || null)
       setStage('done')
     } catch (e) {
+      log(e.message, 'err')
       setError(e.message)
       setStage(null)
     }
@@ -220,69 +234,111 @@ export default function App() {
   )?.id
   const test = selected && tests[selected.id + framework]
 
+  const sevClass = s => 'sev-' + s
+  const tsLabel = f =>
+    f.timestamp_seconds != null
+      ? `${f.timestamp_precision === 'approximate' ? '~' : ''}${formatTime(f.timestamp_seconds)}`
+      : '--:--'
+
   return (
     <div className="app">
-      <header className="header">
-        <div className="brand">
-          <div className="logo">👻</div>
-          <div>
-            <h1>GhostQA</h1>
-            <p>From Screen Recording to Automated Testing.</p>
-          </div>
+      <nav className="nav">
+        <div className="navBrand">
+          <span className="mark" aria-hidden="true">👻</span>
+          <span className="wordmark">GhostQA</span>
         </div>
-        <div className="headerRight">
-          <span className="pill gemini">
-            <span className="spark">✦</span> Powered by Gemini
-            {health?.model ? ` · ${health.model}` : ''}
+        <div className="navRight">
+          <span className="navMeta">
+            <span className={c('dot', health?.keyConfigured ? 'ok' : 'warn')} />
+            Gemini {health?.model ? `· ${health.model}` : ''}
           </span>
-          {health && !health.keyConfigured && (
-            <span className="pill danger">Server API key missing</span>
-          )}
+          {health && !health.keyConfigured && <span className="badge sev-Critical">API key missing</span>}
+          <button className="btn solid" onClick={() => inputRef.current.click()}>
+            Analyze a recording
+          </button>
         </div>
-      </header>
+      </nav>
 
       {!vidUrl && (
         <section className="hero">
-          <div className="aurora" aria-hidden="true"><span /><span /><span /></div>
           <div className="gridBg" aria-hidden="true" />
-          <div className="ghostOrb" aria-hidden="true">👻</div>
-          <span className="eyebrow"><span className="spark">✦</span> Built on Gemini multimodal video understanding</span>
-          <h2 className="heroTitle">
-            Find the bugs hiding in your
+          <h1 className="heroTitle">
+            From screen recording
             <br />
-            <span className="gradText">screen recordings.</span>
-          </h2>
+            to automated tests
+          </h1>
           <p className="heroSub">
-            Drop in a recording of any web or mobile app. Gemini watches it like a senior
-            QA engineer and returns timestamped bugs, ready-to-file reports and
-            Playwright or Cypress tests.
+            Gemini watches your app's screen recordings like a senior QA engineer: it finds
+            visual and behavioral bugs, pins each one to the exact second, and writes the
+            report and the Playwright or Cypress test.
           </p>
           <div className="heroCtas">
-            <button className="btn primary big" onClick={() => inputRef.current.click()}>
-              ⬆ Upload a recording
+            <button className="btn solid big" onClick={() => inputRef.current.click()}>
+              Upload a recording <span aria-hidden="true">›</span>
             </button>
-            <button className="btn ghost big" onClick={loadSample}>
-              ▶ Try the sample checkout video
+            <button className="btn outline big" onClick={loadSample}>
+              Try the sample video
             </button>
+            <a className="textLink" href="#how">How it works</a>
           </div>
-          <div className="capRow">
-            <span>🎥 Video understanding</span>
-            <span>⏱ Temporal reasoning</span>
-            <span>🧩 Structured JSON</span>
-            <span>⚡ Test code generation</span>
+
+          <div className="preview" aria-label="Product illustration">
+            <div className="previewGlow" aria-hidden="true" />
+            <div className="crumbs">
+              <span>⌂ ShopNow</span>
+              <span className="sep">›</span>
+              <span>◌ checkout-flow.mp4</span>
+              <span className="illus">Illustration</span>
+            </div>
+            <div className="previewBody">
+              <div className="nodes">
+                {[
+                  ['🎥', 'Recording', 'Video input', 'Done'],
+                  ['✦', 'Gemini', 'Video understanding', 'Done'],
+                  ['⏱', 'Timeline', 'Timestamped evidence', 'Done'],
+                  ['🐞', 'Findings', 'Severity + repro steps', 'Ready'],
+                  ['📄', 'Report', 'Markdown · JSON', 'Ready'],
+                  ['⚡', 'Playwright', 'Automation test', 'Generated'],
+                  ['🧪', 'Cypress', 'Automation test', 'Generated'],
+                  ['📊', 'Dashboard', 'Risk indicator', 'Ready'],
+                  ['🔁', 'Retest', 'After the fix', 'Next']
+                ].map(([icon, name, sub, status], i) => (
+                  <div key={name} className={c('node', {hot: i === 1})}>
+                    <span className="nodeIcon">{icon}</span>
+                    <div className="nodeText">
+                      <b>{name}</b>
+                      <span>{sub}</span>
+                    </div>
+                    <span className={c('status', status === 'Next' ? 'muted' : 'ok')}>
+                      {status === 'Next' ? '○' : '✓'} {status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <div className="term">
+                <div className="termHead">
+                  <span>ghostqa · analyze checkout-flow.mp4</span>
+                  <span className="status ok">✓ Done</span>
+                </div>
+                <div className="termBody">
+                  <div className="dim">==&gt; Uploading recording...</div>
+                  <div>==&gt; Gemini processing video</div>
+                  <div>==&gt; Analyzing frames and timeline</div>
+                  <div>==&gt; [0:07] HIGH  Unhandled JS error on submit</div>
+                  <div>==&gt; [0:02] MED   Missing form validation</div>
+                  <div>==&gt; Generating Playwright test</div>
+                  <div className="okText">==&gt; Report ready ✓</div>
+                </div>
+              </div>
+            </div>
           </div>
-          <ol className="howItWorks" aria-label="How GhostQA works">
-            <li><span className="stepNum">1</span><div><b>Upload</b><span>Screen recording of any web or mobile app</span></div></li>
-            <li><span className="stepNum">2</span><div><b>Gemini watches</b><span>Visual and temporal reasoning over every frame</span></div></li>
-            <li><span className="stepNum">3</span><div><b>Timestamped bugs</b><span>Severity, evidence, repro steps, suggested fix</span></div></li>
-            <li><span className="stepNum">4</span><div><b>Automation tests</b><span>Playwright or Cypress in one click</span></div></li>
-          </ol>
         </section>
       )}
 
-      {!vidUrl || !result ? (
+      {(!vidUrl || !result) && (
         <section
-          className={c('dropzone', {dragOver, compact: vidUrl})}
+          id="how"
+          className={c('drop', {dragOver, compact: vidUrl})}
           onDragOver={e => {
             e.preventDefault()
             setDragOver(true)
@@ -298,62 +354,66 @@ export default function App() {
             <div className="preUpload">
               <video src={vidUrl} controls className="previewVideo" />
               <div className="preUploadSide">
+                <div className="kicker">Recording</div>
                 <h3>{localFile.name}</h3>
-                <p className="muted">
+                <p className="muted mono small">
                   {(localFile.size / 1048576).toFixed(1)} MB · {localFile.type}
                 </p>
-                {busy ? (
-                  <ol className="stages" aria-live="polite">
-                    {STAGES.map((s, i) => {
-                      const idx = STAGES.findIndex(x => x.key === stage)
-                      return (
-                        <li
-                          key={s.key}
-                          className={c({done: i < idx, active: i === idx})}
-                        >
-                          <span className="dot" />
-                          {s.label}
-                          {s.key === 'uploading' && i === idx && ` · ${uploadPct}%`}
-                        </li>
-                      )
-                    })}
-                  </ol>
-                ) : (
+                {!busy && (
                   <div className="row">
-                    <button className="btn primary" onClick={analyze}>
-                      ✦ Analyze Video
+                    <button className="btn solid big" onClick={analyze}>
+                      Analyze video <span aria-hidden="true">›</span>
                     </button>
-                    <button className="btn" onClick={() => inputRef.current.click()}>
+                    <button className="btn outline" onClick={() => inputRef.current.click()}>
                       Choose another
                     </button>
                   </div>
                 )}
-                {busy && <Elapsed />}
-                {busy && (
-                  <p className="muted small">
-                    Gemini is watching the full recording. This usually takes 20–90 seconds.
-                  </p>
+                {(busy || logs.length > 0) && (
+                  <div className="term live" aria-live="polite">
+                    <div className="termHead">
+                      <span>ghostqa · analyze {localFile.name}</span>
+                      {busy ? (
+                        <span className="status run">● Running <Elapsed /></span>
+                      ) : (
+                        <span className="status err">✕ Failed</span>
+                      )}
+                    </div>
+                    <div className="termBody">
+                      {logs.map((l, i) => (
+                        <div key={i} className={c({okText: l.kind === 'ok', errText: l.kind === 'err'})}>
+                          <span className="dim">{l.t.padStart(5)}s</span> ==&gt; {l.text}
+                          {stage === 'uploading' && i === logs.length - 1 && ` ${uploadPct}%`}
+                        </div>
+                      ))}
+                      {busy && <div className="cursor">▍</div>}
+                    </div>
+                  </div>
                 )}
               </div>
             </div>
           ) : (
             <div className="dropInner">
-              <div className="dropIcon">⬆</div>
-              <h3>Or drag & drop a screen recording here</h3>
-              <p className="muted">MP4, MOV or WebM · up to {MAX_MB} MB</p>
-              <button className="btn primary" onClick={() => inputRef.current.click()}>
-                Browse files
-              </button>
+              <h3>Drop a screen recording here</h3>
+              <p className="muted">MP4, MOV or WebM · up to {MAX_MB} MB · stays private to your Gemini project</p>
+              <div className="row center">
+                <button className="btn solid" onClick={() => inputRef.current.click()}>
+                  Browse files
+                </button>
+                <button className="btn outline" onClick={loadSample}>
+                  Use sample video
+                </button>
+              </div>
             </div>
           )}
         </section>
-      ) : null}
+      )}
 
       {error && (
         <div className="errorBox" role="alert">
           <strong>Something went wrong.</strong> {error}
           {localFile && (
-            <button className="btn small" onClick={analyze}>
+            <button className="btn outline small" onClick={analyze}>
               Retry
             </button>
           )}
@@ -361,50 +421,56 @@ export default function App() {
       )}
 
       {result && (
-        <>
-          <section className="stats">
-            <div className="stat score">
-              <div className="label">Risk indicator</div>
-              <div className="value">{score}<span>/100</span></div>
-              <div className="hint">AI-estimated, not a certified quality metric</div>
+        <main className="report">
+          <header className="reportHead">
+            <div>
+              <div className="kicker">QA report</div>
+              <h2>{localFile?.name}</h2>
+              <div className="metaLine mono">
+                <span className="status ok">✓ Analyzed</span>
+                <span>{result.model}</span>
+                <span>{new Date(result.analyzed_at).toLocaleTimeString()}</span>
+                <span>{findings.length} findings</span>
+              </div>
             </div>
-            <div className="stat">
-              <div className="label">Potential issues</div>
-              <div className="value">{findings.length}</div>
+            <div className="row">
+              <button className="btn outline" onClick={exportJson}>Export JSON</button>
+              <button className="btn outline" onClick={exportAllMd}>Download report</button>
+              <button className="btn solid" onClick={() => inputRef.current.click()}>New analysis</button>
+            </div>
+          </header>
+
+          <section className="kpis">
+            <div className="kpi">
+              <span className="kpiLabel">Risk indicator</span>
+              <span className="kpiValue">{score}<small>/100</small></span>
+              <div className="meter"><span style={{width: `${score}%`}} /></div>
+              <span className="kpiHint">AI-estimated, not a certified metric</span>
             </div>
             {SEVERITIES.map(s => (
-              <div key={s} className={c('stat', 'sev-' + s)}>
-                <div className="label">{s}</div>
-                <div className="value">{counts[s]}</div>
+              <div key={s} className="kpi">
+                <span className="kpiLabel">
+                  <span className={c('dot', sevClass(s))} /> {s}
+                </span>
+                <span className="kpiValue">{counts[s]}</span>
               </div>
             ))}
           </section>
 
-          <section className="summary card">
-            <div>
-              <div className="label">Analysis summary</div>
-              <p>{result.analysis_summary}</p>
-              <p className="muted small">{result.application_summary}</p>
-            </div>
+          <section className="summaryCard">
+            <div className="kicker">Summary</div>
+            <p className="lead">{result.analysis_summary}</p>
+            <p className="muted small">{result.application_summary}</p>
             <div className="cats">
               {categories.map(([k, v]) => (
-                <span key={k} className="chip">
-                  {k} <b>{v}</b>
-                </span>
+                <span key={k} className="tag">{k} <b>{v}</b></span>
               ))}
-            </div>
-            <div className="row">
-              <button className="btn" onClick={exportJson}>Export JSON</button>
-              <button className="btn" onClick={exportAllMd}>Download full report</button>
-              <button className="btn" onClick={() => inputRef.current.click()}>
-                New recording
-              </button>
             </div>
           </section>
 
           <section className="workspace">
             <div className="left">
-              <div className="card videoCard">
+              <div className="panel videoPanel">
                 <video
                   ref={videoRef}
                   src={vidUrl}
@@ -413,163 +479,150 @@ export default function App() {
                   onTimeUpdate={e => setCurrentTime(e.target.currentTime)}
                 />
                 <div className="timeline">
-                  <div
-                    className="playhead"
-                    style={{left: `${(currentTime / (duration || 1)) * 100}%`}}
-                  />
+                  <div className="playhead" style={{left: `${(currentTime / (duration || 1)) * 100}%`}} />
                   {findings
                     .filter(f => f.timestamp_seconds != null)
                     .map(f => (
                       <button
                         key={f.id}
-                        title={`${formatTime(f.timestamp_seconds)} · ${f.title}`}
                         aria-label={`Jump to ${f.id} at ${formatTime(f.timestamp_seconds)}: ${f.title}`}
-                        className={c('marker', 'sev-' + f.severity, {
-                          active: f.id === selectedId
-                        })}
-                        style={{
-                          left: `${Math.min(100, (f.timestamp_seconds / (duration || 1)) * 100)}%`
-                        }}
+                        title={`${formatTime(f.timestamp_seconds)} · ${f.title}`}
+                        className={c('marker', sevClass(f.severity), {active: f.id === selectedId})}
+                        style={{left: `${Math.min(100, (f.timestamp_seconds / (duration || 1)) * 100)}%`}}
                         onClick={() => seek(f)}
                       />
                     ))}
                 </div>
               </div>
 
-              <div className="filters">
-                {['All', ...SEVERITIES].map(s => (
-                  <button
-                    key={s}
-                    aria-pressed={filter === s}
-                    className={c('chip', 'clickable', {active: filter === s})}
-                    onClick={() => setFilter(s)}
-                  >
-                    {s}
-                  </button>
-                ))}
-              </div>
-
-              <div className="bugList">
-                {visible.length === 0 && (
-                  <div className="card muted">
-                    {findings.length === 0
-                      ? 'Gemini found no visible defects in this recording.'
-                      : 'No findings at this severity.'}
+              <div className="panel findingsPanel">
+                <div className="panelHead">
+                  <span>Findings</span>
+                  <div className="seg">
+                    {['All', ...SEVERITIES].map(s => (
+                      <button key={s} aria-pressed={filter === s} className={c({active: filter === s})} onClick={() => setFilter(s)}>
+                        {s}
+                      </button>
+                    ))}
                   </div>
-                )}
-                {visible.map(f => (
-                  <button
-                    key={f.id}
-                    aria-current={f.id === selectedId ? 'true' : undefined}
-                    className={c('bugCard', 'sev-' + f.severity, {
-                      now: f.id === nowId,
-                      active: f.id === selectedId
-                    })}
-                    onClick={() => seek(f)}
-                  >
-                    <div className="bugTop">
-                      <span className={c('sev', 'sev-' + f.severity)}>{f.severity}</span>
-                      {f.id === nowId && <span className="nowBadge">● on screen</span>}
-                      <span className="time">
-                        {f.timestamp_seconds != null
-                          ? `${f.timestamp_precision === 'approximate' ? '~' : ''}${formatTime(f.timestamp_seconds)}`
-                          : 'time n/a'}
+                </div>
+                <div className="findingRows">
+                  {visible.length === 0 && (
+                    <div className="empty">
+                      {findings.length === 0
+                        ? 'Gemini found no visible defects in this recording.'
+                        : 'No findings at this severity.'}
+                    </div>
+                  )}
+                  {visible.map(f => (
+                    <button
+                      key={f.id}
+                      aria-current={f.id === selectedId ? 'true' : undefined}
+                      className={c('findingRow', {active: f.id === selectedId, now: f.id === nowId})}
+                      onClick={() => seek(f)}
+                    >
+                      <span className="mono ts">{tsLabel(f)}</span>
+                      <span className={c('badge', sevClass(f.severity))}>{f.severity}</span>
+                      <span className="frTitle">
+                        {f.title}
+                        <span className="frMeta mono">{f.id} · {f.category}</span>
                       </span>
-                    </div>
-                    <div className="bugTitle">{f.title}</div>
-                    <div className="bugMeta">
-                      {f.id} · {f.category} · {f.finding_type} ·{' '}
-                      {Math.round(f.confidence * 100)}% conf.
-                    </div>
-                  </button>
-                ))}
+                      {f.id === nowId ? (
+                        <span className="status run">● On screen</span>
+                      ) : (
+                        <span className="mono conf">{Math.round(f.confidence * 100)}%</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
             <div className="right">
               {selected ? (
-                <div className="card detail">
-                  <div className="detailHead">
+                <article className="panel reportCard">
+                  <div className="rcHead">
                     <div>
-                      <div className="muted small">
-                        {selected.id} · {selected.category} ·{' '}
-                        <span className={'type-' + selected.finding_type}>
-                          {selected.finding_type}
-                        </span>
-                      </div>
-                      <h2>{selected.title}</h2>
+                      <div className="mono muted small">{selected.id}</div>
+                      <h3>{selected.title}</h3>
                     </div>
-                    <span className={c('sev', 'big', 'sev-' + selected.severity)}>
-                      {selected.severity}
-                    </span>
-                  </div>
-                  <div className="metaRow">
-                    <span>
-                      ⏱{' '}
-                      {selected.timestamp_seconds != null
-                        ? `${formatTime(selected.timestamp_seconds)} (${selected.timestamp_precision})`
-                        : 'Timestamp unavailable'}
-                    </span>
-                    <span>Confidence {Math.round(selected.confidence * 100)}%</span>
-                    {selected.page_or_screen && <span>📄 {selected.page_or_screen}</span>}
-                  </div>
-                  <p>{selected.description}</p>
-                  <div className="grid2">
-                    <div>
-                      <div className="label">Expected</div>
-                      <p>{selected.expected_behavior}</p>
-                    </div>
-                    <div>
-                      <div className="label">Actual</div>
-                      <p>{selected.observed_behavior}</p>
-                    </div>
-                  </div>
-                  <div className="label">Video evidence</div>
-                  <p>{selected.evidence}</p>
-                  <div className="label">Steps to reproduce</div>
-                  <ol className="steps">
-                    {selected.reproduction_steps.map((s, i) => (
-                      <li key={i}>{s}</li>
-                    ))}
-                  </ol>
-                  <div className="label">Suggested fix</div>
-                  <p>{selected.suggested_fix}</p>
-                  <div className="row">
-                    <button
-                      className="btn"
-                      onClick={() => copyText(bugToMarkdown(selected)).then(() => notify('Bug report copied'))}
-                    >
-                      Copy report
-                    </button>
-                    <button
-                      className="btn"
-                      onClick={() =>
-                        copyText(selected.reproduction_steps.map((s, i) => `${i + 1}. ${s}`).join('\n')).then(() =>
-                          notify('Steps copied')
-                        )
-                      }
-                    >
-                      Copy steps
-                    </button>
-                    <button
-                      className="btn"
-                      onClick={() => download(`${selected.id}.md`, bugToMarkdown(selected), 'text/markdown')}
-                    >
-                      Download .md
-                    </button>
+                    <span className={c('badge', 'big', sevClass(selected.severity))}>{selected.severity}</span>
                   </div>
 
-                  <div className="automation">
+                  <dl className="props">
+                    <dt>Status</dt>
+                    <dd><span className={c('status', selected.finding_type === 'observed' ? 'err' : selected.finding_type === 'suspected' ? 'warn' : 'info')}>● {selected.finding_type}</span></dd>
+                    <dt>Timestamp</dt>
+                    <dd className="mono">
+                      <button className="linkBtn" onClick={() => seek(selected)}>
+                        {selected.timestamp_seconds != null ? formatTime(selected.timestamp_seconds) : 'unavailable'}
+                      </button>{' '}
+                      <span className="muted">({selected.timestamp_precision})</span>
+                    </dd>
+                    <dt>Category</dt>
+                    <dd>{selected.category}</dd>
+                    <dt>Confidence</dt>
+                    <dd>
+                      <span className="confBar"><span style={{width: `${Math.round(selected.confidence * 100)}%`}} /></span>
+                      <span className="mono">{Math.round(selected.confidence * 100)}%</span>
+                    </dd>
+                    {selected.page_or_screen && (
+                      <>
+                        <dt>Screen</dt>
+                        <dd>{selected.page_or_screen}</dd>
+                      </>
+                    )}
+                  </dl>
+
+                  <section className="rcSection">
+                    <h4>Description</h4>
+                    <p>{selected.description}</p>
+                  </section>
+
+                  <section className="rcSection twoCol">
+                    <div className="ea expected">
+                      <h4>Expected</h4>
+                      <p>{selected.expected_behavior}</p>
+                    </div>
+                    <div className="ea actual">
+                      <h4>Actual</h4>
+                      <p>{selected.observed_behavior}</p>
+                    </div>
+                  </section>
+
+                  <section className="rcSection">
+                    <h4>Steps to reproduce</h4>
+                    <ol className="steps">
+                      {selected.reproduction_steps.map((s, i) => (
+                        <li key={i}><span className="mono stepN">{String(i + 1).padStart(2, '0')}</span>{s}</li>
+                      ))}
+                    </ol>
+                  </section>
+
+                  <section className="rcSection">
+                    <h4>Video evidence</h4>
+                    <blockquote className="evidence">
+                      <span className="mono">[{tsLabel(selected)}]</span> {selected.evidence}
+                    </blockquote>
+                  </section>
+
+                  <section className="rcSection">
+                    <h4>Suggested fix</h4>
+                    <p>{selected.suggested_fix}</p>
+                  </section>
+
+                  <div className="row">
+                    <button className="btn outline small" onClick={() => copyText(bugToMarkdown(selected)).then(() => notify('Bug report copied'))}>Copy report</button>
+                    <button className="btn outline small" onClick={() => copyText(selected.reproduction_steps.map((s, i) => `${i + 1}. ${s}`).join('\n')).then(() => notify('Steps copied'))}>Copy steps</button>
+                    <button className="btn outline small" onClick={() => download(`${selected.id}.md`, bugToMarkdown(selected), 'text/markdown')}>Download .md</button>
+                  </div>
+
+                  <section className="automation">
                     <div className="autoHead">
-                      <h3>⚡ Automation test</h3>
+                      <h4>Automation test</h4>
                       <div className="seg">
                         {['playwright', 'cypress'].map(fw => (
-                          <button
-                            key={fw}
-                            aria-pressed={framework === fw}
-                            className={c({active: framework === fw})}
-                            onClick={() => setFramework(fw)}
-                          >
+                          <button key={fw} aria-pressed={framework === fw} className={c({active: framework === fw})} onClick={() => setFramework(fw)}>
                             {fw === 'playwright' ? 'Playwright' : 'Cypress'}
                           </button>
                         ))}
@@ -578,55 +631,56 @@ export default function App() {
                     {!test || test.error ? (
                       <>
                         {test?.error && <div className="errorBox inline">{test.error}</div>}
-                        <button className="btn primary" onClick={() => genTest(selected)}>
-                          ✦ Generate Automation Test
+                        <button className="btn solid" onClick={() => genTest(selected)}>
+                          Generate Automation Test <span aria-hidden="true">›</span>
                         </button>
                       </>
-                    ) : test.loading ? (
-                      <div className="muted">Gemini is writing the test<span className="dots" /></div>
                     ) : (
-                      <>
-                        {test.assumptions.length > 0 && (
-                          <div className="assumptions">
-                            <div className="label">Assumptions to review</div>
-                            <ul>
-                              {test.assumptions.map((a, i) => (
-                                <li key={i}>{a}</li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-                        <div className="codeHead">
-                          <span>{test.filename}</span>
-                          <div className="row">
-                            <button className="btn small" onClick={() => copyText(test.code).then(() => notify('Code copied'))}>
-                              Copy
-                            </button>
-                            <button
-                              className="btn small"
-                              onClick={() => download(jsName(test.filename), test.code, 'text/javascript')}
-                            >
-                              Download .js
-                            </button>
-                            <button className="btn small" onClick={() => genTest(selected)}>
-                              Regenerate
-                            </button>
-                          </div>
+                      <div className="term code">
+                        <div className="termHead">
+                          <span>{framework} · {test.loading ? 'generating…' : jsName(test.filename)}</span>
+                          {test.loading ? (
+                            <span className="status run">● Generating</span>
+                          ) : (
+                            <span className="status ok">✓ Generated</span>
+                          )}
                         </div>
-                        <pre className="code"><code>{test.code}</code></pre>
-                        <p className="muted small">
-                          Generated by Gemini from the recording. Not yet executed against your app.
-                        </p>
-                      </>
+                        {test.loading ? (
+                          <div className="termBody">
+                            <div>==&gt; Sending {selected.id} to Gemini...</div>
+                            <div className="cursor">▍</div>
+                          </div>
+                        ) : (
+                          <>
+                            {test.assumptions.length > 0 && (
+                              <div className="assumptions">
+                                <div className="kicker">Assumptions to review</div>
+                                <ul>
+                                  {test.assumptions.map((a, i) => <li key={i}>{a}</li>)}
+                                </ul>
+                              </div>
+                            )}
+                            <pre className="codeBody"><code>{test.code}</code></pre>
+                            <div className="termFoot">
+                              <span className="muted small">Generated by Gemini. Not yet executed against your app.</span>
+                              <div className="row">
+                                <button className="btn outline small" onClick={() => copyText(test.code).then(() => notify('Code copied'))}>Copy</button>
+                                <button className="btn outline small" onClick={() => download(jsName(test.filename), test.code, 'text/javascript')}>Download .js</button>
+                                <button className="btn outline small" onClick={() => genTest(selected)}>Regenerate</button>
+                              </div>
+                            </div>
+                          </>
+                        )}
+                      </div>
                     )}
-                  </div>
-                </div>
+                  </section>
+                </article>
               ) : (
-                <div className="card muted">Select a finding to see its report.</div>
+                <div className="panel empty">Select a finding to see its report.</div>
               )}
             </div>
           </section>
-        </>
+        </main>
       )}
 
       <input
@@ -640,7 +694,7 @@ export default function App() {
         }}
       />
       <footer className="footer">
-        GhostQA · Findings are AI-generated from visual evidence and should be verified by a tester.
+        GhostQA · Built with Gemini · Findings are AI-generated from visual evidence and should be verified by a tester.
       </footer>
       {toast && <div className="toast">{toast}</div>}
     </div>
@@ -653,5 +707,5 @@ function Elapsed() {
     const t = setInterval(() => setSecs(s => s + 1), 1000)
     return () => clearInterval(t)
   }, [])
-  return <p className="elapsed">{secs}s elapsed</p>
+  return <span className="elapsed">{secs}s</span>
 }
