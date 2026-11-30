@@ -22,7 +22,41 @@ import fs from 'node:fs/promises'
 // original applet's .env still works, but it is never sent to the browser.
 const key = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY
 export const hasKey = Boolean(key && key !== 'your_key_here')
-export const MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash'
+export const MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash'
+
+// Models tried in order when one is overloaded (503) or rate limited (429).
+export const FALLBACK_MODELS = (
+  process.env.GEMINI_FALLBACK_MODELS || 'gemini-3.8-flash,gemini-3-flash-preview'
+)
+  .split(',')
+  .map(m => m.trim())
+  .filter(m => m && m !== MODEL)
+
+const sleep = ms => new Promise(r => setTimeout(r, ms))
+
+// Calls Gemini with retry + model fallback. Returns {result, model}.
+const generate = async (options, parts, timeout = 120000) => {
+  let lastError
+  for (const model of [MODEL, ...FALLBACK_MODELS]) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const result = await genAI
+          .getGenerativeModel({...options, model}, {timeout})
+          .generateContent(parts)
+        return {result, model}
+      } catch (error) {
+        lastError = error
+        const transient = [429, 500, 503].includes(error?.status)
+        if (!error?.status && attempt === 0) console.warn(error?.message)
+        console.warn(`Gemini ${model} failed (${error?.status}); ${transient ? 'retrying' : 'trying next model'}`)
+        if (error?.status === 401 || error?.status === 403) throw error
+        if (!transient) break
+        await sleep(1500 * (attempt + 1))
+      }
+    }
+  }
+  throw lastError
+}
 
 const fileManager = new GoogleAIFileManager(key || 'missing')
 const genAI = new GoogleGenerativeAI(key || 'missing')
@@ -166,21 +200,19 @@ const analysisCache = new Map()
 
 export const analyzeVideo = async file => {
   if (analysisCache.has(file.uri)) return analysisCache.get(file.uri)
-  const model = genAI.getGenerativeModel({
-    model: MODEL,
+  const {result, model} = await generate({
     systemInstruction: analysisInstruction,
     generationConfig: {
       temperature: 0.2,
       responseMimeType: 'application/json',
       responseSchema: analysisSchema
     }
-  })
-  const result = await model.generateContent([
+  }, [
     {fileData: {mimeType: file.mimeType, fileUri: file.uri}},
     {text: 'Analyze this screen recording and return the QA findings.'}
   ])
   const data = normalize(parseJson(result.response.text()))
-  data.model = MODEL
+  data.model = model
   data.analyzed_at = new Date().toISOString()
   analysisCache.set(file.uri, data)
   return data
@@ -262,8 +294,7 @@ const testSchema = {
 
 export const generateTest = async ({bug, framework, file, context}) => {
   const fw = framework === 'cypress' ? 'Cypress' : 'Playwright (@playwright/test)'
-  const model = genAI.getGenerativeModel({
-    model: MODEL,
+  const options = {
     systemInstruction: `You are a senior SDET. Write a single ${fw} test file in JavaScript
 that reproduces the given bug and asserts the EXPECTED (correct) behavior, so the test fails
 while the bug exists and passes once fixed.
@@ -277,9 +308,11 @@ cannot be inferred from the recording, use a clearly named placeholder (e.g. BAS
       responseMimeType: 'application/json',
       responseSchema: testSchema
     }
-  })
+  }
+  // The bug report already carries the visual evidence (labels, text, steps)
+  // from the video analysis, so the video is only re-sent when requested.
   const parts = []
-  if (file?.uri) {
+  if (file?.uri && process.env.TESTGEN_WITH_VIDEO === 'true') {
     parts.push({fileData: {mimeType: file.mimeType, fileUri: file.uri}})
   }
   parts.push({
@@ -289,10 +322,11 @@ cannot be inferred from the recording, use a clearly named placeholder (e.g. BAS
       2
     )}\n\nUse the recording (if attached) to infer visible labels, button text and page structure.`
   })
-  const result = await model.generateContent(parts)
+  const {result, model} = await generate(options, parts, 90000)
   const data = parseJson(result.response.text())
   return {
     framework: framework === 'cypress' ? 'cypress' : 'playwright',
+    model,
     filename: data.filename || `${bug.id || 'bug'}.spec.js`,
     assumptions: Array.isArray(data.assumptions) ? data.assumptions : [],
     code: data.code || ''
@@ -302,11 +336,13 @@ cannot be inferred from the recording, use a clearly named placeholder (e.g. BAS
 export const describeError = error => {
   const msg = error?.message || String(error)
   const status = error?.status
-  if (status === 429 || /429|quota|rate/i.test(msg))
+  if (status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(msg))
     return {status: 429, error: 'Gemini rate limit or quota reached. Wait a moment and retry.'}
-  if (status === 403 || /API key|PERMISSION_DENIED|API_KEY_INVALID/i.test(msg))
+  if (status === 401 || status === 403 || /API_KEY_INVALID|PERMISSION_DENIED/i.test(msg))
     return {status: 401, error: 'Gemini rejected the API key. Check GEMINI_API_KEY on the server.'}
-  if (/not found|404/i.test(msg) && /model/i.test(msg))
+  if (status === 503)
+    return {status: 503, error: 'Gemini is under high demand right now. Please retry in a few seconds.'}
+  if (status === 404)
     return {status: 400, error: `Model "${MODEL}" is not available for this key. Set GEMINI_MODEL.`}
-  return {status: 500, error: msg}
+  return {status: 500, error: msg.replace(/^\[GoogleGenerativeAI Error\]:\s*/, '')}
 }

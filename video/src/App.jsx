@@ -17,6 +17,10 @@ const STAGES = [
   {key: 'done', label: 'Findings ready'}
 ]
 const MAX_MB = 200
+const jsName = n => {
+  const base = (n || 'ghostqa-test.js').split('/').pop()
+  return base.endsWith('.js') ? base : base + '.js'
+}
 
 const api = async (path, body) => {
   let resp
@@ -554,7 +558,7 @@ export default function App() {
                             </button>
                             <button
                               className="btn small"
-                              onClick={() => download(test.filename.endsWith('.js') ? test.filename : test.filename + '.js', test.code, 'text/javascript')}
+                              onClick={() => download(jsName(test.filename), test.code, 'text/javascript')}
                             >
                               Download .js
                             </button>

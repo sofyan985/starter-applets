@@ -30,7 +30,7 @@ Production: `npm run build && npm start` (serves `dist/` on `$PORT`, default 808
 | Name | Required | Notes |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | yes | Server-side only; never exposed to the browser |
-| `GEMINI_MODEL` | no | Default `gemini-2.5-flash` |
+| `GEMINI_MODEL` | no | Default `gemini-3.5-flash` |
 | `MAX_UPLOAD_MB` | no | Default 200 |
 
 ## Deploy (Render, free plan)
