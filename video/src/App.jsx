@@ -206,6 +206,9 @@ export default function App() {
     )
 
   const busy = stage && stage !== 'done'
+  const nowId = findings.find(
+    f => f.timestamp_seconds != null && Math.abs(currentTime - f.timestamp_seconds) < 1.5
+  )?.id
   const test = selected && tests[selected.id + framework]
 
   return (
@@ -238,6 +241,12 @@ export default function App() {
             links each one to the exact moment in the video, writes a bug report,
             and generates a Playwright or Cypress test.
           </p>
+          <ol className="howItWorks" aria-label="How GhostQA works">
+            <li><span className="stepNum">1</span><div><b>Upload</b><span>Screen recording of any web or mobile app</span></div></li>
+            <li><span className="stepNum">2</span><div><b>Gemini watches</b><span>Visual + temporal reasoning over every frame</span></div></li>
+            <li><span className="stepNum">3</span><div><b>Timestamped bugs</b><span>Severity, evidence, repro steps, fix</span></div></li>
+            <li><span className="stepNum">4</span><div><b>Automation tests</b><span>Playwright or Cypress, one click</span></div></li>
+          </ol>
         </section>
       )}
 
@@ -264,7 +273,7 @@ export default function App() {
                   {(localFile.size / 1048576).toFixed(1)} MB · {localFile.type}
                 </p>
                 {busy ? (
-                  <ol className="stages">
+                  <ol className="stages" aria-live="polite">
                     {STAGES.map((s, i) => {
                       const idx = STAGES.findIndex(x => x.key === stage)
                       return (
@@ -289,6 +298,7 @@ export default function App() {
                     </button>
                   </div>
                 )}
+                {busy && <Elapsed />}
                 {busy && (
                   <p className="muted small">
                     Gemini is watching the full recording. This usually takes 20–90 seconds.
@@ -310,7 +320,7 @@ export default function App() {
       ) : null}
 
       {error && (
-        <div className="errorBox">
+        <div className="errorBox" role="alert">
           <strong>Something went wrong.</strong> {error}
           {localFile && (
             <button className="btn small" onClick={analyze}>
@@ -383,6 +393,7 @@ export default function App() {
                       <button
                         key={f.id}
                         title={`${formatTime(f.timestamp_seconds)} · ${f.title}`}
+                        aria-label={`Jump to ${f.id} at ${formatTime(f.timestamp_seconds)}: ${f.title}`}
                         className={c('marker', 'sev-' + f.severity, {
                           active: f.id === selectedId
                         })}
@@ -399,6 +410,7 @@ export default function App() {
                 {['All', ...SEVERITIES].map(s => (
                   <button
                     key={s}
+                    aria-pressed={filter === s}
                     className={c('chip', 'clickable', {active: filter === s})}
                     onClick={() => setFilter(s)}
                   >
@@ -418,13 +430,16 @@ export default function App() {
                 {visible.map(f => (
                   <button
                     key={f.id}
+                    aria-current={f.id === selectedId ? 'true' : undefined}
                     className={c('bugCard', 'sev-' + f.severity, {
+                      now: f.id === nowId,
                       active: f.id === selectedId
                     })}
                     onClick={() => seek(f)}
                   >
                     <div className="bugTop">
                       <span className={c('sev', 'sev-' + f.severity)}>{f.severity}</span>
+                      {f.id === nowId && <span className="nowBadge">● on screen</span>}
                       <span className="time">
                         {f.timestamp_seconds != null
                           ? `${f.timestamp_precision === 'approximate' ? '~' : ''}${formatTime(f.timestamp_seconds)}`
@@ -521,6 +536,7 @@ export default function App() {
                         {['playwright', 'cypress'].map(fw => (
                           <button
                             key={fw}
+                            aria-pressed={framework === fw}
                             className={c({active: framework === fw})}
                             onClick={() => setFramework(fw)}
                           >
@@ -599,4 +615,13 @@ export default function App() {
       {toast && <div className="toast">{toast}</div>}
     </div>
   )
+}
+
+function Elapsed() {
+  const [secs, setSecs] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => setSecs(s => s + 1), 1000)
+    return () => clearInterval(t)
+  }, [])
+  return <p className="elapsed">{secs}s elapsed</p>
 }
