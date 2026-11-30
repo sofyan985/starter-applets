@@ -138,3 +138,41 @@
 
 .app { overflow-x: clip; }
 html { overflow-x: hidden; }
+
+// Bug proof boxes over the video
+.vidWrap { position: relative; width: 100%; max-height: none; background: #000; border-radius: 4px; overflow: hidden; }
+.videoPanel .vidWrap video { width: 100%; height: 100%; max-height: none; object-fit: contain; display: block; }
+.bugBox {
+  position: absolute; pointer-events: none; border: 2px solid var(--crit); border-radius: 3px;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.28), 0 0 18px rgba(255, 93, 93, 0.6);
+  animation: boxIn 0.35s ease-out both;
+  &.sev-High { border-color: var(--high); box-shadow: 0 0 0 9999px rgba(0,0,0,0.28), 0 0 18px rgba(255,154,61,0.6); }
+  &.sev-Medium { border-color: var(--med); box-shadow: 0 0 0 9999px rgba(0,0,0,0.28), 0 0 18px rgba(242,204,75,0.6); }
+  &.sev-Low { border-color: #e4e4e7; box-shadow: 0 0 0 9999px rgba(0,0,0,0.28); }
+}
+@keyframes boxIn { from { opacity: 0; transform: scale(1.15); } }
+.bugBoxLabel {
+  position: absolute; left: -2px; bottom: 100%; margin-bottom: 4px; white-space: nowrap;
+  font: 600 11px/1 var(--mono); padding: 4px 6px; border-radius: 3px; background: currentColor;
+}
+.bugBox .bugBoxLabel { color: #0a0a0a; background: var(--crit); }
+.bugBox.sev-High .bugBoxLabel { background: var(--high); }
+.bugBox.sev-Medium .bugBoxLabel { background: var(--med); }
+.bugBox.sev-Low .bugBoxLabel { background: #e4e4e7; }
+
+// Ask the recording
+.askBody { padding: 12px 14px; display: grid; gap: 12px; max-height: 360px; overflow: auto; }
+.askSuggest { display: flex; flex-wrap: wrap; gap: 8px; }
+.chipBtn { background: transparent; border: 1px solid var(--line2); border-radius: 999px; padding: 6px 12px; font-size: 13px; color: #d4d4d8; &:hover { border-color: var(--e2); color: #fff; } }
+.qa .q { font-weight: 500; margin-bottom: 6px; }
+.qa .a { padding: 10px 12px; border-left: 2px solid var(--e2); background: rgba(34, 211, 238, 0.04); border-radius: 0 6px 6px 0; p { margin: 0 0 8px; font-size: 14px; } }
+.refs { display: flex; flex-wrap: wrap; gap: 6px; }
+.refChip { background: rgba(59,130,246,0.1); border: 1px solid rgba(59,130,246,0.35); color: #cfe0ff; border-radius: 4px; padding: 4px 8px; font-size: 12.5px; .mono { color: var(--e2); margin-right: 4px; } &:hover { border-color: var(--e2); } }
+.askForm { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line);
+  input { flex: 1; min-width: 0; background: #0c0c0e; border: 1px solid var(--line2); border-radius: 6px; padding: 8px 10px; color: var(--text); font: inherit; &:focus { outline: none; border-color: var(--e2); } }
+  .btn:disabled { opacity: 0.5; cursor: default; } }
+
+.jiraBox { margin-top: 16px; padding: 14px; border: 1px solid rgba(38, 132, 255, 0.35); border-radius: 6px; background: rgba(38, 132, 255, 0.05); }
+.jiraHead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.jiraLogo { color: #2684ff; }
+a.btn { text-decoration: none; }

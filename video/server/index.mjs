@@ -23,6 +23,7 @@ import {
   checkProgress,
   describeError,
   generateTest,
+  askVideo,
   hasKey,
   promptVideo,
   uploadVideo
@@ -59,7 +60,7 @@ const sendError = (res, error) => {
 }
 
 app.get('/api/health', (req, res) =>
-  res.json({ok: true, keyConfigured: hasKey, model: MODEL, maxUploadMb: MAX_MB, version: (process.env.RENDER_GIT_COMMIT || 'local').slice(0, 7)})
+  res.json({ok: true, jiraConfigured, keyConfigured: hasKey, model: MODEL, maxUploadMb: MAX_MB, version: (process.env.RENDER_GIT_COMMIT || 'local').slice(0, 7)})
 )
 
 const upload = multer({
@@ -102,6 +103,75 @@ app.post('/api/analyze', requireKey, async (req, res) => {
     const {file} = req.body
     if (!file?.uri) return res.status(400).json({error: 'Missing uploaded file.'})
     res.json(await analyzeVideo(file))
+  } catch (error) {
+    sendError(res, error)
+  }
+})
+
+// ---------- Jira ----------
+const JIRA = {
+  base: (process.env.JIRA_BASE_URL || '').replace(/\/$/, ''),
+  email: process.env.JIRA_EMAIL,
+  token: process.env.JIRA_API_TOKEN,
+  project: process.env.JIRA_PROJECT_KEY
+}
+const jiraConfigured = Boolean(JIRA.base && JIRA.email && JIRA.token && JIRA.project)
+const JIRA_PRIORITY = {Critical: 'Highest', High: 'High', Medium: 'Medium', Low: 'Low'}
+const adfPara = text => ({type: 'paragraph', content: text ? [{type: 'text', text: String(text)}] : []})
+const adfHeading = text => ({type: 'heading', attrs: {level: 3}, content: [{type: 'text', text}]})
+
+app.post('/api/jira', async (req, res) => {
+  if (!jiraConfigured)
+    return res.status(503).json({error: 'Jira is not configured on the server (JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN, JIRA_PROJECT_KEY).'})
+  const bug = req.body.bug
+  if (!bug?.title) return res.status(400).json({error: 'Missing bug.'})
+  const ts = bug.timestamp_seconds != null ? `${Math.floor(bug.timestamp_seconds / 60)}:${String(Math.floor(bug.timestamp_seconds % 60)).padStart(2, '0')}` : 'n/a'
+  const body = {
+    fields: {
+      project: {key: JIRA.project},
+      issuetype: {name: 'Bug'},
+      summary: `[${bug.severity}] ${bug.title}`.slice(0, 250),
+      labels: ['ghostqa', String(bug.category || 'qa').replace(/[^\w-]/g, '-').toLowerCase()],
+      description: {
+        type: 'doc',
+        version: 1,
+        content: [
+          adfPara(`GhostQA ${bug.id} · ${bug.category} · ${bug.finding_type} · video ${ts} · confidence ${Math.round((bug.confidence || 0) * 100)}%`),
+          adfHeading('Description'), adfPara(bug.description),
+          adfHeading('Steps to reproduce'),
+          {type: 'orderedList', content: (bug.reproduction_steps || []).map(st => ({type: 'listItem', content: [adfPara(st)]}))},
+          adfHeading('Expected result'), adfPara(bug.expected_behavior),
+          adfHeading('Actual result'), adfPara(bug.observed_behavior),
+          adfHeading('Video evidence'), adfPara(bug.evidence),
+          adfHeading('Suggested fix'), adfPara(bug.suggested_fix)
+        ]
+      }
+    }
+  }
+  const auth = 'Basic ' + Buffer.from(`${JIRA.email}:${JIRA.token}`).toString('base64')
+  const post = b =>
+    fetch(`${JIRA.base}/rest/api/3/issue`, {
+      method: 'POST',
+      headers: {Authorization: auth, 'Content-Type': 'application/json', Accept: 'application/json'},
+      body: JSON.stringify(b)
+    })
+  try {
+    let r = await post({...body, fields: {...body.fields, priority: {name: JIRA_PRIORITY[bug.severity] || 'Medium'}}})
+    if (r.status === 400) r = await post(body) // project may not allow setting priority
+    const data = await r.json().catch(() => ({}))
+    if (!r.ok) return res.status(r.status).json({error: `Jira: ${JSON.stringify(data.errors || data.errorMessages || data).slice(0, 300)}`})
+    res.json({key: data.key, url: `${JIRA.base}/browse/${data.key}`})
+  } catch (error) {
+    res.status(502).json({error: `Could not reach Jira: ${error.message}`})
+  }
+})
+
+app.post('/api/ask', requireKey, async (req, res) => {
+  try {
+    const {file, question} = req.body
+    if (!file?.uri) return res.status(400).json({error: 'Missing uploaded file.'})
+    if (!question?.trim()) return res.status(400).json({error: 'Ask a question.'})
+    res.json(await askVideo({...req.body, question: question.slice(0, 500)}))
   } catch (error) {
     sendError(res, error)
   }

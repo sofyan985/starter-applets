@@ -26,7 +26,7 @@ export const MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash'
 
 // Models tried in order when one is overloaded (503) or rate limited (429).
 export const FALLBACK_MODELS = (
-  process.env.GEMINI_FALLBACK_MODELS || 'gemini-3.8-flash,gemini-3-flash-preview'
+  process.env.GEMINI_FALLBACK_MODELS || 'gemini-3-flash-preview,gemini-3.5-flash-lite,gemini-3.8-flash,gemini-flash-latest'
 )
   .split(',')
   .map(m => m.trim())
@@ -35,7 +35,7 @@ export const FALLBACK_MODELS = (
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
 // Calls Gemini with retry + model fallback. Returns {result, model}.
-const generate = async (options, parts, timeout = 120000) => {
+const generate = async (options, parts, timeout = 75000) => {
   let lastError
   for (const model of [MODEL, ...FALLBACK_MODELS]) {
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -46,12 +46,13 @@ const generate = async (options, parts, timeout = 120000) => {
         return {result, model}
       } catch (error) {
         lastError = error
-        const transient = [429, 500, 503].includes(error?.status)
+        // 503 = model overloaded: move to the next model immediately.
+        const transient = [429, 500].includes(error?.status)
         if (!error?.status && attempt === 0) console.warn(error?.message)
         console.warn(`Gemini ${model} failed (${error?.status}); ${transient ? 'retrying' : 'trying next model'}`)
         if (error?.status === 401 || error?.status === 403) throw error
         if (!transient) break
-        await sleep(1500 * (attempt + 1))
+        await sleep(1200)
       }
     }
   }
@@ -144,7 +145,13 @@ const findingSchema = {
       'The specific visual evidence in the video frames that supports this finding'
     ),
     reproduction_steps: {type: S.ARRAY, items: {type: S.STRING}},
-    suggested_fix: str('Concrete suggestion for developers')
+    suggested_fix: str('Concrete suggestion for developers'),
+    box_2d: {
+      type: S.ARRAY,
+      items: {type: S.INTEGER},
+      description:
+        'Bounding box of the defective UI element in the frame at timestamp_seconds, as [ymin, xmin, ymax, xmax] normalized to 0-1000. Omit if the defect is not a single visible element.'
+    }
   },
   required: [
     'title',
@@ -194,6 +201,8 @@ Rules:
 - Reproduction steps must be concrete actions a tester could follow, based on what the
   user does in the recording.
 - If the recording shows no problems, return an empty findings array. Do not pad.
+- When the defect is a specific visible element (a button, field, message, image, badge),
+  give box_2d around it in the frame at timestamp_seconds, normalized 0-1000.
 - Order findings by timestamp.`
 
 const analysisCache = new Map()
@@ -229,6 +238,13 @@ const parseJson = text => {
 }
 
 const SEVERITIES = ['Critical', 'High', 'Medium', 'Low']
+const validBox = b => {
+  if (!Array.isArray(b) || b.length !== 4) return null
+  const [y0, x0, y1, x1] = b.map(Number)
+  if ([y0, x0, y1, x1].some(n => !Number.isFinite(n) || n < 0 || n > 1000)) return null
+  if (y1 <= y0 || x1 <= x0) return null
+  return [y0, x0, y1, x1]
+}
 const clamp01 = n => Math.max(0, Math.min(1, Number(n) || 0))
 
 const normalize = data => {
@@ -266,7 +282,8 @@ const normalize = data => {
           reproduction_steps: Array.isArray(f.reproduction_steps)
             ? f.reproduction_steps.map(String)
             : [],
-          suggested_fix: f.suggested_fix || ''
+          suggested_fix: f.suggested_fix || '',
+          box_2d: validBox(f.box_2d)
         }
       })
       .sort(
@@ -290,6 +307,55 @@ const testSchema = {
     code: str('The complete, runnable test file')
   },
   required: ['filename', 'assumptions', 'code']
+}
+
+// ---------- GhostQA: ask the recording ----------
+
+const askSchema = {
+  type: S.OBJECT,
+  properties: {
+    answer: str('Concise answer grounded in what is visible in the video'),
+    references: {
+      type: S.ARRAY,
+      items: {
+        type: S.OBJECT,
+        properties: {
+          timestamp_seconds: {type: S.NUMBER},
+          label: str('What happens at this moment, 3-8 words')
+        },
+        required: ['timestamp_seconds', 'label']
+      }
+    }
+  },
+  required: ['answer', 'references']
+}
+
+export const askVideo = async ({file, question, context}) => {
+  const {result, model} = await generate(
+    {
+      systemInstruction: `You are GhostQA, a QA engineer answering questions about a screen recording.
+Answer only from what is visible or audible in the video; if the video does not show it, say so.
+Cite the moments that support your answer as references with timestamp_seconds. Keep the answer under 120 words.`,
+      generationConfig: {
+        temperature: 0.2,
+        responseMimeType: 'application/json',
+        responseSchema: askSchema
+      }
+    },
+    [
+      {fileData: {mimeType: file.mimeType, fileUri: file.uri}},
+      {text: `Known findings (for context): ${context || 'none'}\n\nQuestion: ${question}`}
+    ],
+    90000
+  )
+  const data = parseJson(result.response.text())
+  return {
+    model,
+    answer: data.answer || '',
+    references: (Array.isArray(data.references) ? data.references : [])
+      .filter(r => Number.isFinite(Number(r.timestamp_seconds)) && r.timestamp_seconds >= 0)
+      .map(r => ({timestamp_seconds: Number(r.timestamp_seconds), label: String(r.label || '')}))
+  }
 }
 
 export const generateTest = async ({bug, framework, file, context}) => {

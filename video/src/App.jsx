@@ -2,8 +2,10 @@
 import {useEffect, useMemo, useRef, useState} from 'react'
 import c from 'classnames'
 import {
+  bugToJira,
   bugToMarkdown,
   copyText,
+  findingsToJiraCsv,
   download,
   formatTime,
   riskScore,
@@ -80,6 +82,10 @@ export default function App() {
   const [dragOver, setDragOver] = useState(false)
   const [toast, setToast] = useState(null)
   const [logs, setLogs] = useState([])
+  const [aspect, setAspect] = useState(16 / 9)
+  const [askQ, setAskQ] = useState('')
+  const [askLog, setAskLog] = useState([])
+  const [jira, setJira] = useState({})
   const t0 = useRef(0)
   const videoRef = useRef()
   const inputRef = useRef()
@@ -186,6 +192,41 @@ export default function App() {
       log(e.message, 'err')
       setError(e.message)
       setStage(null)
+    }
+  }
+
+  const ask = async q => {
+    const question = (q ?? askQ).trim()
+    if (!question || !geminiFile) return
+    setAskQ('')
+    const idx = askLog.length
+    setAskLog(l => [...l, {q: question, loading: true}])
+    try {
+      const data = await api('/api/ask', {
+        file: {uri: geminiFile.uri, mimeType: geminiFile.mimeType},
+        question,
+        context: findings.map(f => `${f.id} @${f.timestamp_seconds}s ${f.title}`).join('; ')
+      })
+      setAskLog(l => l.map((x, i) => (i === idx ? {q: question, ...data} : x)))
+    } catch (e) {
+      setAskLog(l => l.map((x, i) => (i === idx ? {q: question, error: e.message} : x)))
+    }
+  }
+
+  const createJira = async bug => {
+    setJira(j => ({...j, [bug.id]: {loading: true}}))
+    try {
+      const data = await api('/api/jira', {bug})
+      setJira(j => ({...j, [bug.id]: data}))
+    } catch (e) {
+      setJira(j => ({...j, [bug.id]: {error: e.message}}))
+    }
+  }
+
+  const seekTo = t => {
+    if (videoRef.current) {
+      videoRef.current.currentTime = t
+      videoRef.current.pause()
     }
   }
 
@@ -451,6 +492,7 @@ export default function App() {
             </div>
             <div className="row">
               <button className="btn outline" onClick={exportJson}>Export JSON</button>
+              <button className="btn outline" onClick={() => download('ghostqa-jira-import.csv', findingsToJiraCsv(findings), 'text/csv')}>Jira CSV</button>
               <button className="btn outline" onClick={exportAllMd}>Download report</button>
               <button className="btn solid" onClick={() => inputRef.current.click()}>New analysis</button>
             </div>
@@ -487,13 +529,38 @@ export default function App() {
           <section className="workspace">
             <div className="left">
               <div className="panel videoPanel">
-                <video
-                  ref={videoRef}
-                  src={vidUrl}
-                  controls
-                  onLoadedMetadata={e => setDuration(e.target.duration)}
-                  onTimeUpdate={e => setCurrentTime(e.target.currentTime)}
-                />
+                <div className="vidWrap" style={{aspectRatio: aspect}}>
+                  <video
+                    ref={videoRef}
+                    src={vidUrl}
+                    controls
+                    onLoadedMetadata={e => {
+                      setDuration(e.target.duration)
+                      if (e.target.videoWidth) setAspect(e.target.videoWidth / e.target.videoHeight)
+                    }}
+                    onTimeUpdate={e => setCurrentTime(e.target.currentTime)}
+                  />
+                  {findings
+                    .filter(
+                      f =>
+                        f.box_2d &&
+                        f.timestamp_seconds != null &&
+                        (f.id === selectedId || f.id === nowId) &&
+                        Math.abs(currentTime - f.timestamp_seconds) < 2
+                    )
+                    .map(f => {
+                      const [y0, x0, y1, x1] = f.box_2d
+                      return (
+                        <div
+                          key={f.id}
+                          className={c('bugBox', sevClass(f.severity))}
+                          style={{top: `${y0 / 10}%`, left: `${x0 / 10}%`, height: `${(y1 - y0) / 10}%`, width: `${(x1 - x0) / 10}%`}}
+                        >
+                          <span className="bugBoxLabel">{f.id} · {f.severity}</span>
+                        </div>
+                      )
+                    })}
+                </div>
                 <div className="timeline">
                   <div className="playhead" style={{left: `${(currentTime / (duration || 1)) * 100}%`}} />
                   {findings
@@ -551,6 +618,58 @@ export default function App() {
                     </button>
                   ))}
                 </div>
+              </div>
+
+              <div className="panel askPanel">
+                <div className="panelHead">
+                  <span>Ask the recording</span>
+                  <span className="mono muted small">Gemini video Q&amp;A</span>
+                </div>
+                <div className="askBody">
+                  {askLog.length === 0 && (
+                    <div className="askSuggest">
+                      {['Why did the main action fail?', 'What did the user do before the first error?', 'Which screens look visually broken?'].map(q => (
+                        <button key={q} className="chipBtn" onClick={() => ask(q)}>{q}</button>
+                      ))}
+                    </div>
+                  )}
+                  {askLog.map((m, i) => (
+                    <div key={i} className="qa">
+                      <div className="q"><span className="mono dim">you ›</span> {m.q}</div>
+                      {m.loading ? (
+                        <div className="a mono muted">Gemini is watching<span className="cursor">▍</span></div>
+                      ) : m.error ? (
+                        <div className="a errText">{m.error}</div>
+                      ) : (
+                        <div className="a">
+                          <p>{m.answer}</p>
+                          <div className="refs">
+                            {m.references.map((r, j) => (
+                              <button key={j} className="refChip" onClick={() => seekTo(r.timestamp_seconds)}>
+                                <span className="mono">{formatTime(r.timestamp_seconds)}</span> {r.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <form
+                  className="askForm"
+                  onSubmit={e => {
+                    e.preventDefault()
+                    ask()
+                  }}
+                >
+                  <input
+                    aria-label="Ask a question about the recording"
+                    placeholder="Ask anything about this recording…"
+                    value={askQ}
+                    onChange={e => setAskQ(e.target.value)}
+                  />
+                  <button className="btn solid small" type="submit" disabled={!askQ.trim()}>Ask</button>
+                </form>
               </div>
             </div>
 
@@ -632,6 +751,31 @@ export default function App() {
                     <button className="btn outline small" onClick={() => copyText(selected.reproduction_steps.map((s, i) => `${i + 1}. ${s}`).join('\n')).then(() => notify('Steps copied'))}>Copy steps</button>
                     <button className="btn outline small" onClick={() => download(`${selected.id}.md`, bugToMarkdown(selected), 'text/markdown')}>Download .md</button>
                   </div>
+
+                  <section className="jiraBox">
+                    <div className="jiraHead">
+                      <span className="jiraLogo" aria-hidden="true">◆</span>
+                      <b>Jira ticket</b>
+                      <span className="mono muted small">Bug · priority {({Critical: 'Highest', High: 'High', Medium: 'Medium', Low: 'Low'})[selected.severity]} · label ghostqa</span>
+                    </div>
+                    <div className="row">
+                      {health?.jiraConfigured ? (
+                        jira[selected.id]?.key ? (
+                          <a className="btn solid small" href={jira[selected.id].url} target="_blank" rel="noreferrer">
+                            ✓ {jira[selected.id].key} · Open in Jira
+                          </a>
+                        ) : (
+                          <button className="btn solid small" disabled={jira[selected.id]?.loading} onClick={() => createJira(selected)}>
+                            {jira[selected.id]?.loading ? 'Creating…' : 'Create Jira ticket'}
+                          </button>
+                        )
+                      ) : null}
+                      <button className="btn outline small" onClick={() => copyText(bugToJira(selected)).then(() => notify('Jira ticket copied. Paste into a new Jira issue.'))}>
+                        Copy as Jira ticket
+                      </button>
+                    </div>
+                    {jira[selected.id]?.error && <div className="errorBox inline">{jira[selected.id].error}</div>}
+                  </section>
 
                   <section className="automation">
                     <div className="autoHead">
