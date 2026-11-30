@@ -213,7 +213,13 @@ export default function App() {
     }
   }
 
+  const ticketSeq = useRef(100)
   const createJira = async bug => {
+    if (!health?.jiraConfigured) {
+      // No Jira site connected: create the ticket inside GhostQA (Jira format, ready to import).
+      setJira(j => (j[bug.id]?.key ? j : {...j, [bug.id]: {key: `QA-${++ticketSeq.current}`, local: true, created: new Date()}}))
+      return
+    }
     setJira(j => ({...j, [bug.id]: {loading: true}}))
     try {
       const data = await api('/api/jira', {bug})
@@ -492,7 +498,7 @@ export default function App() {
             </div>
             <div className="row">
               <button className="btn outline" onClick={exportJson}>Export JSON</button>
-              <button className="btn outline" onClick={() => download('ghostqa-jira-import.csv', findingsToJiraCsv(findings), 'text/csv')}>Jira CSV</button>
+              <button className="btn outline" onClick={() => { findings.forEach(createJira); download('ghostqa-jira-import.csv', findingsToJiraCsv(findings), 'text/csv') }}>Create all Jira tickets</button>
               <button className="btn outline" onClick={exportAllMd}>Download report</button>
               <button className="btn solid" onClick={() => inputRef.current.click()}>New analysis</button>
             </div>
@@ -758,18 +764,44 @@ export default function App() {
                       <b>Jira ticket</b>
                       <span className="mono muted small">Bug · priority {({Critical: 'Highest', High: 'High', Medium: 'Medium', Low: 'Low'})[selected.severity]} · label ghostqa</span>
                     </div>
+                    {jira[selected.id]?.key && (
+                      <div className="ticket">
+                        <div className="tkTop">
+                          <span className="tkType" aria-hidden="true">■</span>
+                          <a className="tkKey mono" href={jira[selected.id].url || undefined} target="_blank" rel="noreferrer">{jira[selected.id].key}</a>
+                          <span className="tkStatus">To Do</span>
+                        </div>
+                        <div className="tkSummary">[{selected.severity}] {selected.title}</div>
+                        <div className="tkFields">
+                          <span><i>Type</i> Bug</span>
+                          <span><i>Priority</i> {({Critical: 'Highest', High: 'High', Medium: 'Medium', Low: 'Low'})[selected.severity]}</span>
+                          <span><i>Labels</i> ghostqa, {selected.category.toLowerCase().replace(/[^a-z0-9]+/g, '-')}</span>
+                          <span><i>Reporter</i> GhostQA (Gemini)</span>
+                          <span><i>Video</i> {tsLabel(selected)}</span>
+                        </div>
+                        <div className="tkDesc">
+                          <b>Steps to reproduce</b>
+                          <ol>{selected.reproduction_steps.map((st, i) => <li key={i}>{st}</li>)}</ol>
+                          <b>Expected</b> <p>{selected.expected_behavior}</p>
+                          <b>Actual</b> <p>{selected.observed_behavior}</p>
+                        </div>
+                        {jira[selected.id].local && (
+                          <div className="muted small">Created in GhostQA. Connect a Jira site (JIRA_* settings) to push tickets live, or import with Jira CSV.</div>
+                        )}
+                      </div>
+                    )}
                     <div className="row">
-                      {health?.jiraConfigured ? (
-                        jira[selected.id]?.key ? (
-                          <a className="btn solid small" href={jira[selected.id].url} target="_blank" rel="noreferrer">
-                            ✓ {jira[selected.id].key} · Open in Jira
-                          </a>
+                      {jira[selected.id]?.key ? (
+                        jira[selected.id].url ? (
+                          <a className="btn solid small" href={jira[selected.id].url} target="_blank" rel="noreferrer">Open {jira[selected.id].key} in Jira</a>
                         ) : (
-                          <button className="btn solid small" disabled={jira[selected.id]?.loading} onClick={() => createJira(selected)}>
-                            {jira[selected.id]?.loading ? 'Creating…' : 'Create Jira ticket'}
-                          </button>
+                          <button className="btn solid small" onClick={() => download(`${jira[selected.id].key}.txt`, bugToJira(selected), 'text/plain')}>Download {jira[selected.id].key}</button>
                         )
-                      ) : null}
+                      ) : (
+                        <button className="btn solid small" disabled={jira[selected.id]?.loading} onClick={() => createJira(selected)}>
+                          {jira[selected.id]?.loading ? 'Creating…' : 'Create Jira ticket'}
+                        </button>
+                      )}
                       <button className="btn outline small" onClick={() => copyText(bugToJira(selected)).then(() => notify('Jira ticket copied. Paste into a new Jira issue.'))}>
                         Copy as Jira ticket
                       </button>
