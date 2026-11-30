@@ -302,7 +302,18 @@ Include: a describe/test description, a header comment with setup assumptions, n
 the relevant page, the user interaction steps, expected assertions, and comments explaining
 each step. Prefer resilient selectors (role, label, text, data-testid). Where a URL or selector
 cannot be inferred from the recording, use a clearly named placeholder (e.g. BASE_URL env var,
-'[data-testid="TODO-submit"]') and list it in assumptions. Do not claim the test has been run.`,
+'[data-testid="TODO-submit"]') and list it in assumptions. Do not claim the test has been run.
+
+Stability rules (avoid flaky tests):
+- Never use fixed sleeps (page.waitForTimeout / cy.wait(ms)). Rely on auto-waiting locators and
+  web-first assertions (Playwright: await expect(locator).toBeVisible()/toHaveText(); Cypress:
+  .should(...)).
+- When the bug involves a request (submit, save, payment), wait for that specific response
+  (page.waitForResponse / cy.intercept + cy.wait('@alias')) instead of a timeout.
+- Read the base URL from process.env.BASE_URL (Playwright) or Cypress.config('baseUrl').
+- Playwright: use test.describe + test.step for each reproduction step and take a screenshot
+  at the point where the bug should be visible (path 'artifacts/<bug-id>.png').
+- Keep one focused test per bug, no unrelated checks.`,
     generationConfig: {
       temperature: 0.3,
       responseMimeType: 'application/json',
